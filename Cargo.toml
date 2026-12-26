@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+hh-core = { path = "crates/core" }
+hh-claude = { path = "crates/claude" }
+hh-codex = { path = "crates/codex" }
+hh-library = { path = "crates/library" }
+hh-render = { path = "crates/render" }
+
+anyhow = "1"
+base64 = "0.22"
+dirs = "6"
+memchr = "2"
+rayon = "1"
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = "3"
+time = { version = "0.3", features = ["formatting", "parsing", "local-offset", "macros"] }
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+walkdir = "2"
+zstd = "0.13"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+# Optimized like a release but quick to rebuild, for measuring while developing.
+[profile.quick]
+inherits = "release"
+codegen-units = 16
+lto = false
+incremental = true
+strip = false
