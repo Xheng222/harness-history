@@ -1,0 +1,112 @@
+# Harness History
+
+A desktop app to read, search and manage the session history that AI coding harnesses keep on
+disk. It supports Claude Code and Codex.
+
+## What it does
+
+**Read**
+
+- Sessions of all harnesses in one list, by project, with the number of prompts, sub agents,
+  size and a mark for sessions that are open right now. The list follows the disk.
+- Prompts and answers are in the foreground. The work between them (commands, edits, reads,
+  thinking) is folded into one line and opens step by step, with diffs, highlighted code,
+  terminal colors and images.
+- Sub agents open as threads of their own, and the way back stays visible. Compaction, model
+  changes, interruptions and rewound branches are shown where they happened.
+- A side panel lists facts, tokens, sub agents and changed files. An outline of all prompts
+  unfolds at the right edge.
+
+**Search**
+
+- Full text over titles, prompts, answers and tool input and output, in all sessions or in the
+  open one. All words have to occur in one message; `"quotes"` search for a phrase.
+
+**Manage**, for one session or a selection
+
+| Action | Effect |
+| --- | --- |
+| Archive | Packs the session into one compressed file and removes it from the harness |
+| Delete | The same into the trash, which is emptied after 30 days by default |
+| Restore | Puts every file back where it was, byte for byte |
+| Back up, import | Writes the same pack into any folder, and takes it back, also on another computer |
+| Export | Writes the conversation as Markdown |
+
+A session leaves its harness only after its pack was read back and compared. Sessions that are
+in use, or that a fork still depends on, are refused; a fork is backed up and restored together
+with the session it continues. Restoring never overwrites a file. During a move the files wait
+in `.harness-history` inside the harness home, and a move that was interrupted is undone or
+finished at the next start.
+
+Claude Code deletes sessions by itself when they were not used for 30 days
+(`cleanupPeriodDays` in its settings). An archived session is safe from that. An old session
+that is restored counts as used on that day, so that it is not deleted right away.
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl K` | Search all sessions |
+| `Ctrl F` | Find in the open thread |
+| `↑` `↓` | Previous or next session |
+| `Alt ↑` `Alt ↓` | Previous or next prompt |
+| `Alt ←` | Back to the parent thread |
+| `Delete` | Move to the trash |
+| `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions |
+| `Ctrl B`, `Ctrl I` | Sidebar, details |
+
+## Where things are
+
+| Path on Windows | Content |
+| --- | --- |
+| `%APPDATA%\dev.harness-history.app\vault` | Archive and trash, one `.tar.zst` per session |
+| `%APPDATA%\dev.harness-history.app\state.json` | Pinned sessions and settings |
+| `%LOCALAPPDATA%\dev.harness-history.app\index` | Search index, rebuilt when missing |
+
+Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or
+`~/.codex`. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.
+
+A pack is a plain archive: `manifest.json`, then the files of the session below `home/` with
+their paths relative to the home directory of the harness. `tar -xf` opens it without
+this app.
+
+## Build
+
+Needs Rust, Bun and the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+
+```sh
+bun install
+bun run dev      # with hot reload
+bun run build    # installer in target/release/bundle
+cargo test       # also writes the types in ui/src/bindings
+```
+
+## Structure
+
+```text
+crates/core      model of a thread, and the Adapter trait
+crates/claude    adapter for Claude Code
+crates/codex     adapter for Codex
+crates/render    Markdown, code, terminal output and diffs to HTML
+crates/library   list, index, search, vault, and the views the page shows
+crates/probe     command line tool to check an adapter against a real home
+app              Tauri shell and its commands
+ui               React page
+```
+
+An adapter answers three questions about a harness: which threads are on disk (`discover`), what
+one of them says (`load`, `detail`, `blob`), and which files belong to a session (`footprint`).
+It never changes a session file. Everything else is written once on top of it, so a new harness
+is one crate that implements `Adapter`, one line in `app/src/main.rs` and a mark in
+`ui/src/icons.tsx`.
+
+`load` keeps only what the conversation shows, plus the position of each record in its file.
+The input and output of a call are read from there when it is opened, which keeps a session of
+many megabytes small in memory.
+
+`hh-probe` checks an adapter while it is written:
+
+```sh
+cargo run --profile quick -p hh-probe -- claude check   # load every thread and every detail
+cargo run --profile quick -p hh-probe -- claude bench
+```
