@@ -7,6 +7,7 @@ use hh_core::NoticeKind;
 use hh_core::Prompt;
 use hh_core::Span;
 use hh_core::ToolCall;
+use hh_core::ToolKind;
 use hh_core::Usage;
 use hh_core::text::millis;
 use hh_core::text::one_line;
@@ -36,8 +37,8 @@ pub(crate) enum Event {
     Model(String),
     Message(Body, Origin),
     Encrypted(crate::mail::Address),
-    Call(ToolCall),
-    Complete(ToolCall),
+    Call(ToolCall, Option<Box<Value>>),
+    Complete(ToolCall, Option<Box<Value>>),
     Output(Output),
     Link {
         call: String,
@@ -51,7 +52,8 @@ pub(crate) enum Event {
         last: Option<Usage>,
         thread: bool,
     },
-    End,
+    Error(String),
+    End(Option<String>),
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -187,7 +189,7 @@ pub(crate) fn decode(span: Span, line: &[u8], id: &str, skip: u64, search: bool)
                             .is_some_and(|prefix| prefix.contains("\"CommandExecution\""))
                         && let Some(call) = tools::command_header(raw) =>
                 {
-                    Event::Complete(call)
+                    Event::Complete(call, None)
                 }
                 "reasoning" => {
                     #[derive(Deserialize)]
@@ -198,7 +200,19 @@ pub(crate) fn decode(span: Span, line: &[u8], id: &str, skip: u64, search: bool)
                     thinking(content(&reasoning.summary), None, Origin::Response)?
                 }
                 "task_started" | "turn_started" => Event::Start,
-                "task_complete" | "turn_complete" => Event::End,
+                "task_complete" | "turn_complete" => {
+                    #[derive(Deserialize)]
+                    struct End {
+                        error: Option<Value>,
+                    }
+                    let end: End = serde_json::from_str(raw).ok()?;
+                    Event::End(
+                        end.error
+                            .as_ref()
+                            .and_then(error_message)
+                            .map(str::to_owned),
+                    )
+                }
                 "thread_settings_applied"
                 | "configuration_update"
                 | "additional_tools"
@@ -254,8 +268,38 @@ fn content(parts: &Value) -> String {
         .join("\n")
 }
 
-fn clean(text: &str) -> &str {
-    let mut text = text;
+fn context_tag(text: &str) -> Option<(&str, &str)> {
+    let (header, body) = text.trim_start().strip_prefix('<')?.split_once('>')?;
+    let tag = [
+        "environment_context",
+        "permissions instructions",
+        "user_instructions",
+        "INSTRUCTIONS",
+        "ide_context",
+        "recommended_plugins",
+        "external_codex_apps_open_page",
+        "in-app-browser-context",
+        "codex_internal_context",
+        "turn_aborted",
+        "skill",
+        "subagent_notification",
+        "image",
+    ]
+    .into_iter()
+    .find(|tag| {
+        header
+            .strip_prefix(tag)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })?;
+    Some((tag, body))
+}
+
+fn clean(mut text: &str) -> &str {
+    while let Some((tag, body)) = context_tag(text)
+        && let Some((_, rest)) = body.split_once(&format!("</{tag}>"))
+    {
+        text = rest.trim_start();
+    }
     if let Some((context, request)) = text.split_once("## My request for Codex:")
         && (context.trim().is_empty()
             || context.contains("Context from my IDE")
@@ -274,34 +318,9 @@ fn clean(text: &str) -> &str {
     {
         return answer.trim();
     }
-    for tag in [
-        "environment_context",
-        "permissions instructions",
-        "user_instructions",
-        "INSTRUCTIONS",
-        "ide_context",
-        "recommended_plugins",
-        "external_codex_apps_open_page",
-        "in-app-browser-context",
-        "codex_internal_context",
-    ] {
-        if text.trim_start().starts_with(&format!("<{tag}>")) {
-            text = text
-                .split_once(&format!("</{tag}>"))
-                .map_or("", |(_, rest)| rest.trim_start());
-        }
-    }
-    if [
-        "# AGENTS.md instructions",
-        "<turn_aborted>",
-        "<skill>",
-        "<subagent_notification>",
-        "<image>",
-        "</image>",
-        "# Context from my IDE:",
-    ]
-    .iter()
-    .any(|prefix| text.trim_start().starts_with(prefix))
+    if ["# AGENTS.md instructions", "# Context from my IDE:"]
+        .iter()
+        .any(|prefix| text.trim_start().starts_with(prefix))
     {
         return "";
     }
@@ -309,14 +328,23 @@ fn clean(text: &str) -> &str {
 }
 
 fn prompt(v: &Value, span: Span, origin: Origin) -> Option<Event> {
-    let text = if let Some(parts) = v["content"].as_array() {
-        parts
-            .iter()
-            .filter_map(|part| part["text"].as_str())
-            .map(clean)
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
+    let text = if let Some(mut parts) = v["content"].as_array().map(Vec::as_slice) {
+        let mut lines = Vec::new();
+        while let Some((part, rest)) = parts.split_first() {
+            parts = rest;
+            let text = clean(string(part, "text"));
+            // Image markers can surround a separate content part.
+            if let [image, end, tail @ ..] = rest
+                && image["type"] == "input_image"
+                && string(end, "text").trim() == "</image>"
+                && matches!(context_tag(text.trim_end()), Some(("image", "")))
+            {
+                parts = tail;
+            } else if !text.trim().is_empty() {
+                lines.push(text);
+            }
+        }
+        lines.join("\n")
     } else {
         clean(string(v, "message")).to_owned()
     };
@@ -348,6 +376,13 @@ fn notice(kind: NoticeKind, text: &str, expandable: bool) -> Event {
         text: one_line(text, 200),
         expandable,
     })
+}
+
+pub(crate) fn error_message(error: &Value) -> Option<&str> {
+    error["message"]
+        .as_str()
+        .or_else(|| error.as_str())
+        .filter(|text| !text.trim().is_empty())
 }
 
 fn response(v: &Value, span: Span, search: bool) -> Option<Event> {
@@ -384,15 +419,22 @@ fn response(v: &Value, span: Span, search: bool) -> Option<Event> {
         "function_call"
         | "custom_tool_call"
         | "local_shell_call"
-        | "web_search_call"
         | "image_generation_call"
-        | "tool_search_call" => Some(Event::Call(tools::call(v, search))),
+        | "tool_search_call" => Some(Event::Call(tools::call(v, search), None)),
+        "web_search_call" => Some(Event::Call(tools::call(v, search), web_action(v))),
         "function_call_output"
         | "custom_tool_call_output"
         | "local_shell_call_output"
         | "tool_search_output" => Some(Event::Output(output::result(v, search))),
         _ => None,
     }
+}
+
+fn web_action(v: &Value) -> Option<Box<Value>> {
+    v.get("action")
+        .filter(|a| a.is_object())
+        .cloned()
+        .map(Box::new)
 }
 
 fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
@@ -402,6 +444,15 @@ fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
         .as_u64()
         .zip(v["started_at_ms"].as_u64())
         .map(|(end, start)| end.saturating_sub(start));
+    let complete = |item: &Value| {
+        let call = tools::completed(item, ms, search)?;
+        let action = if call.kind == ToolKind::Web {
+            web_action(item)
+        } else {
+            None
+        };
+        Some(Event::Complete(call, action))
+    };
     match ty {
         "item_completed" => {
             let a = &v["item"];
@@ -422,7 +473,7 @@ fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
                         .into(),
                     path: String::new(),
                 }),
-                _ => tools::completed(a, ms, search).map(Event::Complete),
+                _ => complete(a),
             }
         }
         "user_message" => prompt(v, span, Origin::Legacy),
@@ -435,11 +486,7 @@ fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
         }),
         "thread_rolled_back" => Some(Event::Rollback(v["num_turns"].as_u64()? as usize)),
         "turn_aborted" => Some(notice(NoticeKind::Interrupted, string(v, "reason"), false)),
-        "error" => Some(notice(
-            NoticeKind::Error,
-            msg,
-            msg.len() > 200 || msg.contains('\n'),
-        )),
+        "error" => Some(Event::Error(msg.to_owned())),
         "context_compacted" => Some(notice(NoticeKind::Compaction, "", false)),
         "model_changed" | "model_reroute" => Some(Event::Model(
             v.get("to_model")
@@ -460,7 +507,7 @@ fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
                 .into(),
             path: String::new(),
         }),
-        _ => tools::completed(v, ms, search).map(Event::Complete),
+        _ => complete(v),
     }
 }
 

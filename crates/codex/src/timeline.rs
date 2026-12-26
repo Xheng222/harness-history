@@ -17,6 +17,7 @@ use hh_core::ToolKind;
 use hh_core::ToolStatus;
 use hh_core::Transcript;
 use hh_core::Usage;
+use hh_core::text::one_line;
 
 use crate::output::Output;
 use crate::records::Event;
@@ -34,7 +35,17 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
         let records = thread.scan(index, |span, bytes| {
             records::decode(span, bytes, &source.id, thread.skip, options.tool_text)
         })?;
-        for Record { at, span, event } in records {
+        let mut records = records.into_iter().peekable();
+        while let Some(mut record) = records.next() {
+            // Consume one pair at a time. Consecutive searches can have identical actions.
+            if let Some(next) = records.peek() {
+                if repeats_search(&next.event, &record.event) {
+                    records.next();
+                } else if repeats_search(&record.event, &next.event) {
+                    record = records.next().unwrap();
+                }
+            }
+            let Record { at, span, event } = record;
             timeline.at = at;
             timeline.span = Some(span);
             timeline.superseded = segment
@@ -100,15 +111,19 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
         }
     }
     for item in &mut timeline.transcript.items {
-        if let Body::Tool(call) = &mut item.body
-            && call.kind != ToolKind::Agent
-        {
+        if let Body::Tool(call) = &mut item.body {
+            if call.status != ToolStatus::Ok {
+                call.delta = None;
+            }
+            if call.kind == ToolKind::Agent {
+                continue;
+            }
             if let Some(name) = call
                 .child
                 .as_ref()
                 .and_then(|id| thread.mailbox.labels.get(id))
             {
-                call.title = hh_core::text::one_line(name, 160);
+                call.title = one_line(name, 160);
             } else if tools::agent_action(&call.name)
                 && let Some((_, name)) = call.title.rsplit_once('/')
                 && call.title.starts_with("/root/")
@@ -125,6 +140,13 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
         keep
     });
     Ok(timeline.transcript)
+}
+
+fn repeats_search(response: &Event, completion: &Event) -> bool {
+    matches!((response, completion),
+        (Event::Call(call, Some(action)), Event::Complete(_, Some(projected)))
+            if call.call_id.is_empty() && action == projected
+    )
 }
 
 #[derive(Default)]
@@ -181,6 +203,7 @@ struct Timeline {
     current_model: Option<String>,
     turn: Option<usize>,
     turns: Vec<usize>,
+    turn_errors: HashSet<String>,
     origin: Option<Origin>,
     calls: HashMap<String, usize>,
     aliases: HashMap<String, String>,
@@ -191,6 +214,14 @@ struct Timeline {
 }
 
 impl Timeline {
+    fn error(&mut self, message: &str) {
+        self.push(Body::Notice(Notice {
+            kind: NoticeKind::Error,
+            text: one_line(message, 200),
+            expandable: message.len() > 200 || message.contains('\n'),
+        }));
+    }
+
     fn push(&mut self, body: Body) {
         self.origin = None;
         self.transcript.items.push(Item {
@@ -206,8 +237,19 @@ impl Timeline {
             Event::Start => {
                 self.origin = None;
                 self.turn = Some(self.transcript.items.len());
+                self.turn_errors.clear();
             }
-            Event::End => {
+            Event::Error(message) => {
+                self.error(&message);
+                self.turn_errors.insert(message);
+            }
+            Event::End(error) => {
+                if let Some(message) = error
+                    && !self.turn_errors.contains(&message)
+                {
+                    self.error(&message);
+                }
+                self.turn_errors.clear();
                 self.turn = None;
                 self.origin = None;
             }
@@ -230,7 +272,7 @@ impl Timeline {
                 self.current_model = Some(model);
             }
             Event::Message(body, origin) => self.message(body, origin),
-            Event::Call(mut call) => {
+            Event::Call(mut call, _) => {
                 if matches!(
                     call.name.as_str(),
                     "web_search_call" | "image_generation_call"
@@ -257,7 +299,7 @@ impl Timeline {
                 }
                 self.push(Body::Tool(call));
             }
-            Event::Complete(call) => self.complete(call),
+            Event::Complete(call, _) => self.complete(call),
             Event::Output(out) => self.output(out),
             Event::Link { call, child, path } => {
                 if !child.is_empty() {
@@ -298,6 +340,7 @@ impl Timeline {
                     }
                     self.turns.truncate(index);
                     self.turn = None;
+                    self.turn_errors.clear();
                     self.origin = None;
                 }
             }
@@ -361,16 +404,6 @@ impl Timeline {
                 }
                 item.spans.extend(self.span);
             }
-            return;
-        }
-        if call.kind == ToolKind::Web
-            && let Some(item) = self.transcript.items.last_mut()
-            && let Body::Tool(last) = &mut item.body
-            && last.kind == ToolKind::Web
-            && last.title == call.title
-            && last.name == "web_search_call"
-        {
-            item.spans.extend(self.span);
             return;
         }
         if !call.call_id.is_empty() {

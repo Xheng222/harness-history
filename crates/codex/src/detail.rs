@@ -319,6 +319,11 @@ pub(crate) fn blocks(source: &Source, thread: &Thread, item: &Item) -> Result<Ve
                 let line: Line = serde_json::from_slice(&bytes)?;
                 let text = if n.kind == NoticeKind::Compaction {
                     records::summary(line.payload.get())
+                } else if n.kind == NoticeKind::Error {
+                    let v: Value = serde_json::from_str(line.payload.get())?;
+                    records::error_message(&v["error"])
+                        .or_else(|| records::error_message(&v))
+                        .map(str::to_owned)
                 } else {
                     let v: Value = serde_json::from_str(line.payload.get())?;
                     v["message"]

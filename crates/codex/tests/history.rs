@@ -234,6 +234,169 @@ fn user(text: &str) -> Value {
     response(json!({"type":"message","role":"user","content":[{"type":"input_text","text":text}]}))
 }
 
+#[test]
+fn completion_errors_are_shown_once_per_turn_and_still_end_the_turn() {
+    let (_dir, a) = home();
+    let message = "Upload failed.\nConnection closed.";
+    write(
+        &a,
+        "errors",
+        &[
+            meta("errors"),
+            event(json!({"type":"task_started"})),
+            user("Upload the report"),
+            event(json!({"type":"error","message":message})),
+            event(json!({"type":"task_complete","error":{"message":message}})),
+            event(json!({"type":"turn_started"})),
+            user("Try again"),
+            event(json!({"type":"turn_complete","error":{"message":message}})),
+            user("Try a different server"),
+            event(json!({"type":"task_complete","error":"Server unavailable"})),
+            event(json!({"type":"thread_rolled_back","num_turns":1})),
+        ],
+    );
+    let row = &tree(&a)[0];
+    let t = read(&a, row);
+    assert_eq!(t.items.len(), 6);
+    for item in [&t.items[1], &t.items[3]] {
+        assert!(!item.superseded);
+        let Body::Notice(n) = &item.body else {
+            panic!()
+        };
+        assert_eq!(n.kind, NoticeKind::Error);
+        assert_eq!(n.text, "Upload failed. Connection closed.");
+        assert!(n.expandable);
+        assert!(
+            matches!(&a.detail(row, item).unwrap()[0], Block::Markdown { text, .. } if text == message)
+        );
+    }
+    assert!(t.items[5].superseded);
+    assert!(matches!(&t.items[5].body, Body::Notice(n) if n.text == "Server unavailable"));
+}
+
+#[test]
+fn strips_only_paired_context_tags_and_keeps_the_request() {
+    let (_dir, a) = home();
+    let context = r#"<codex_internal_context source="ide">open files</codex_internal_context>"#;
+    let similar = "<environment_contextual>example</environment_contextual>";
+    let unclosed = "<environment_context>show the syntax";
+    write(
+        &a,
+        "context",
+        &[
+            meta("context"),
+            user(context),
+            user(&format!(
+                "{context}\n<skill name=\"lint\">rules</skill>\nCheck this file"
+            )),
+            user(similar),
+            user(unclosed),
+            response(json!({"type":"message","role":"user","content":[
+                {"type":"input_text","text":"<image name=\"icon.png\">"},
+                {"type":"input_image","image_url":"data:image/png;base64,AA=="},
+                {"type":"input_text","text":"</image>"}
+            ]})),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(prompts(&t), ["Check this file", similar, unclosed, ""]);
+    assert!(matches!(&t.items[3].body, Body::Prompt(p) if p.images.len() == 1));
+}
+
+#[test]
+fn web_searches_pair_by_action_once_and_preserve_repeated_calls() {
+    let (_dir, a) = home();
+    let action = json!({"type":"search","query":"atlas","queries":["atlas","charts"]});
+    let projected = |id: &str| {
+        event(json!({"type":"item_completed","item":{"type":"WebSearch","id":id,"action":action}}))
+    };
+    let raw = || response(json!({"type":"web_search_call","action":action}));
+    write(
+        &a,
+        "search",
+        &[
+            meta("search"),
+            projected("a"),
+            raw(),
+            projected("b"),
+            raw(),
+            raw(),
+            projected("c"),
+            projected("d"),
+            projected("e"),
+            response(json!({"type":"web_search_call","action":{
+                "type":"search","query":"atlas","queries":["atlas","maps"]
+            }})),
+            raw(),
+            raw(),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    let ids: Vec<_> = t
+        .items
+        .iter()
+        .map(|item| {
+            let Body::Tool(tool) = &item.body else {
+                panic!()
+            };
+            assert_eq!(tool.kind, ToolKind::Web);
+            tool.call_id.as_str()
+        })
+        .collect();
+    assert_eq!(ids, ["a", "b", "c", "d", "e", "", "", ""]);
+}
+
+#[test]
+fn only_successful_edits_have_a_delta() {
+    let (_dir, a) = home();
+    let patch = "*** Begin Patch\n*** Add File: report.md\n+Report\n*** End Patch";
+    let edit = |id: &str| {
+        response(json!({"type":"custom_tool_call","name":"apply_patch","call_id":id,"input":patch}))
+    };
+    let completed = |id: &str, status: &str| {
+        event(json!({"type":"item_completed","item":{
+            "type":"FileChange","id":id,"status":status,
+            "changes":{"report.md":{"type":"add","content":"Report\n"}}
+        }}))
+    };
+    write(
+        &a,
+        "edits",
+        &[
+            meta("edits"),
+            edit("pending"),
+            edit("failed"),
+            response(
+                json!({"type":"custom_tool_call_output","call_id":"failed","is_error":true,"output":"Conflict"}),
+            ),
+            completed("denied", "declined"),
+            edit("merged"),
+            completed("merged", "failed"),
+            response(
+                json!({"type":"custom_tool_call","name":"exec","call_id":"wrapped",
+                "input":format!("await tools.apply_patch(`{patch}`)")}),
+            ),
+            response(json!({"type":"custom_tool_call_output","call_id":"wrapped",
+                "output":[{"type":"input_text","text":"rejected by user"}]})),
+            completed("saved", "completed"),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    for (id, status) in [
+        ("pending", ToolStatus::Pending),
+        ("failed", ToolStatus::Error),
+        ("denied", ToolStatus::Denied),
+        ("merged", ToolStatus::Error),
+        ("wrapped", ToolStatus::Denied),
+    ] {
+        let tool = call(&t, id).1;
+        assert_eq!(tool.title, "report.md");
+        assert_eq!(tool.status, status);
+        assert_eq!(tool.delta, None);
+    }
+    assert_eq!(call(&t, "saved").1.delta.unwrap().added, 1);
+}
+
 fn session_files(a: &dyn Adapter, session: &str, rows: &[Source]) -> BTreeSet<PathBuf> {
     let sources: Vec<_> = rows.iter().filter(|s| s.session == session).collect();
     let mut files = BTreeSet::new();

@@ -87,10 +87,10 @@ the client. The `item` of `item_completed` is called a projected item.
 { "type": "agent_reasoning", "text": "<summary>" }
 ```
 
-- Developer messages are skipped. `clean` strips exact leading tags such as `environment_context`,
-  `permissions instructions`, `user_instructions`, `INSTRUCTIONS`, `ide_context`,
-  `recommended_plugins`, `external_codex_apps_open_page`, `in-app-browser-context` and
-  `codex_internal_context`. It skips AGENTS.md, skill, agent, image and interruption markers.
+- Skip developer messages and AGENTS.md. Strip paired leading tags with optional attributes.
+  These include `environment_context`, `permissions instructions`, `INSTRUCTIONS`, `ide_context`,
+  `recommended_plugins`, `external_codex_apps_open_page`, `in-app-browser-context`, `turn_aborted`,
+  `codex_internal_context`, `user_instructions`, `subagent_notification`, `image` and `skill`.
 - `## My request for Codex:` ends an IDE header. `<send_user_message_question_reply>` wraps input.
 - Text parts join with line breaks. Prompts can have images alone. Both reply phases stay in order.
 
@@ -142,9 +142,8 @@ An older `event_msg` payload comes first, then projected items with older names 
   "result": { "content": [{ "type": "text", "text": "<text>" }],
               "structuredContent": {}, "isError": false }, "error": null }
 { "type": "Plan", "id": "<call>", "text": "<markdown>" }
-{ "type": "WebSearch", "id": "<call>",            // web_search_end
-  "query": "<query>", "action": { "url": "<url>" },
-  "results": [{ "title": "<title>", "snippet": "<text>" }] }
+{ "type": "WebSearch", "id": "<call>", "query": "<query>", "action": { "url": "<url>" },
+  "results": [{ "title": "<title>", "snippet": "<text>" }] }  // web_search_end
 { "type": "Extension", "kind": "web.search", "id": "<call>", "action": {}, "results": [] }
 { "type": "ImageView", "id": "<call>", "path": "<path>" }  // view_image_tool_call
 { "type": "Extension", "kind": "image_gen.generation", "id": "<call>",
@@ -182,7 +181,7 @@ An older `event_msg` payload comes first, then projected items with older names 
   replaces the wrapper. Image views use images in result order. Given only a script (`input`,
   `code` or `script`), `tools.rs` looks for the first `tools.` call and a literal argument.
 - `apply_patch` can take a string or an object with `patch` or `input`. `patch.rs` also reads
-  `Add File`, `Delete File` and `Move to`. Lines starting with `+` or `-` count toward the delta.
+  `Add File`, `Delete File` and `Move to`. Only successful edits count `+` and `-` lines in a delta.
 
 ### Compaction and usage
 
@@ -266,7 +265,8 @@ Cache reads and writes come out of input. Output includes reasoning.
 ```
 
 `task_started` and `task_complete` (also `turn_started` and `turn_complete`) delimit a turn.
-A prompt records that turn's start or its own position outside a turn. Rollback removes the last
+Completion `error` or `error.message` gives a one-line notice unless already shown in that turn.
+Prompts mark turn starts or their own position outside a turn. Rollback removes the last
 `num_turns` starts and marks items from the earliest removed start as superseded.
 
 ## Duplicates
@@ -274,9 +274,9 @@ A prompt records that turn's start or its own position outside a turn. Rollback 
 - `timeline.rs` merges adjacent prompts, replies or summaries of the same kind across formats.
   Projected items win over responses, then older events. Text can differ. Repeated prompts in
   one format and messages between agents stay separate. A replacement prompt can inherit images.
-- Completions stand alone or update a call by id and supply its detail. A web completion can also
-  match the preceding web call by title. Unmatched results are skipped. Adjacent compaction notices
-  merge if either lacks a readable summary.
+- Completions match by id or stand alone. A web call without an id pairs once with an adjacent
+  projection of the same `action`. Unmatched results are skipped.
+- Adjacent compaction notices merge if either lacks a readable summary.
 
 ## Offsets of compressed files
 
