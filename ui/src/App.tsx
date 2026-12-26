@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import * as actions from "./actions";
 import { DeleteDialog, SettingsDialog } from "./components/Dialogs";
 import { MenuHost } from "./components/Menu";
+import { openPageMenu } from "./components/pageMenu";
 import { SessionList } from "./components/SessionList";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
@@ -21,7 +22,11 @@ export function App() {
   const sidebar = useStore((state) => (isNarrow ? state.drawer : state.sidebar));
   useEffect(() => {
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+    document.addEventListener("contextmenu", openPageMenu);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.removeEventListener("contextmenu", openPageMenu);
+    };
   }, []);
   return (
     <div className="app" data-sidebar={sidebar || undefined}>
@@ -59,6 +64,7 @@ function handleKey(event: KeyboardEvent) {
     else if (key === "b") run(actions.toggleSidebar);
     else if (key === "i") run(() => setState({ details: !details }));
     else if (key === "a" && !isTyping) run(actions.selectAll);
+    else if (key === "r") run(() => void actions.refresh());
     return;
   }
   if (event.altKey) {
@@ -70,6 +76,7 @@ function handleKey(event: KeyboardEvent) {
     }
     return;
   }
+  if (key === "F5") run(() => void actions.refresh());
   if (isTyping) return;
   if (key === "ArrowDown") run(() => actions.step(1));
   else if (key === "ArrowUp") run(() => actions.step(-1));

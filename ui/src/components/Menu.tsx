@@ -51,7 +51,7 @@ export function MenuHost() {
     const left = menu.alignEnd ? menu.x - width : menu.x;
     element.style.left = `${Math.min(Math.max(left, 8), innerWidth - width - 8)}px`;
     element.style.top = `${Math.min(menu.y, innerHeight - height - 8)}px`;
-    element.querySelector<HTMLElement>("button")?.focus({ focusVisible: false } as FocusOptions);
+    element.focus({ preventScroll: true });
   }, [menu]);
 
   const move = (event: React.KeyboardEvent) => {
@@ -61,11 +61,26 @@ export function MenuHost() {
     event.stopPropagation();
     const buttons = [...(ref.current?.querySelectorAll("button") ?? [])];
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    buttons.at((at + offset + buttons.length) % buttons.length)?.focus();
+    // Nothing is chosen at first: down starts at the top, up at the bottom.
+    buttons.at(at < 0 && offset < 0 ? -1 : (at + offset) % buttons.length)?.focus();
+  };
+  // The pointer moves the same highlight as the keys, so that there is only one.
+  const point = (event: React.PointerEvent) => {
+    const button = (event.target as Element).closest("button");
+    (button ?? ref.current)?.focus({ preventScroll: true });
   };
 
   return (
-    <div ref={ref} popover="auto" className="menu" role="menu" onKeyDown={move}>
+    <div
+      ref={ref}
+      popover="auto"
+      className="menu"
+      role="menu"
+      tabIndex={-1}
+      onKeyDown={move}
+      onPointerMove={point}
+      onPointerLeave={() => ref.current?.focus({ preventScroll: true })}
+    >
       {menu?.items.map((item) => (
         <button
           key={item.label}

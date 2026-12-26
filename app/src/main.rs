@@ -14,6 +14,7 @@ use hh_library::Library;
 use tauri::Emitter;
 use tauri::Manager;
 use tauri::UriSchemeResponder;
+use tauri::WebviewWindowBuilder;
 use tauri::http::Response;
 use tauri::http::StatusCode;
 use tauri::http::header;
@@ -52,10 +53,13 @@ fn main() {
             };
             let library = Arc::new(Library::open(adapters(), &data, &cache));
             app.manage(library.clone());
+            let config = &app.config().app.windows[0];
+            // The page has its own menu for text fields, which has to paste.
+            let window = WebviewWindowBuilder::from_config(app.handle(), config)?
+                .enable_clipboard_access()
+                .build()?;
             #[cfg(windows)]
-            if let Some(window) = app.get_webview_window("main") {
-                recovery::watch(&window)?;
-            }
+            recovery::watch(&window)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let _ = hh_library::watch(&library, move || drop(handle.emit("changed", ())));

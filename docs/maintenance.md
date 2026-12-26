@@ -51,7 +51,8 @@ Without `tauri/custom-protocol` the executable looks for the Vite server and sho
 
 To drive the page from a script or to measure it, start the app with
 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and a
-`WEBVIEW2_USER_DATA_FOLDER` of its own, and connect any client of the Chrome DevTools Protocol.
+`WEBVIEW2_USER_DATA_FOLDER` of its own, and connect any client of the Chrome DevTools Protocol. The
+developer tools have no key, because the keys of the browser are off.
 
 ## When a harness changes its format
 

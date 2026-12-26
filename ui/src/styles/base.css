@@ -496,9 +496,12 @@ del {
   white-space: nowrap;
 }
 
-.menu button:hover,
+.menu:focus,
 .menu button:focus {
   outline: none;
+}
+
+.menu button:focus {
   background: var(--hover);
 }
 
@@ -522,13 +525,11 @@ del {
   border-top: 1px solid var(--line);
 }
 
-.menu button[data-danger]:hover,
 .menu button[data-danger]:focus {
   background: var(--bad-soft);
   color: var(--bad);
 }
 
-.menu button[data-danger]:hover svg,
 .menu button[data-danger]:focus svg {
   color: inherit;
 }
