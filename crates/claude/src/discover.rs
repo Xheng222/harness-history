@@ -31,12 +31,9 @@ struct AgentMeta {
 }
 
 pub fn sources(home: &Path) -> Result<Vec<Source>> {
-    let projects = home.join("projects");
-    if !projects.is_dir() {
-        return Ok(Vec::new());
-    }
+    let projects = disk::entries(&home.join("projects"))?;
     let live = live_sessions(home).unwrap_or_default();
-    let projects: Vec<PathBuf> = entries(&projects).map(|entry| entry.path()).collect();
+    let projects: Vec<PathBuf> = projects.into_iter().map(|entry| entry.path()).collect();
     let mut sources: Vec<Source> = projects
         .par_iter()
         .flat_map_iter(|project| entries(project).filter_map(|entry| thread(&entry)))

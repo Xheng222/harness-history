@@ -10,8 +10,10 @@ pub mod process;
 pub mod text;
 
 pub use adapter::Adapter;
+pub use adapter::Eraser;
 pub use adapter::HarnessInfo;
 pub use adapter::LoadOptions;
+pub use adapter::Traces;
 pub use anyhow::Context;
 pub use anyhow::Error;
 pub use anyhow::Result;

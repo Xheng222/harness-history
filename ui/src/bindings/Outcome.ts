@@ -8,4 +8,8 @@ export type Outcome = { key: string, error: string | null,
 /**
  * Set when the session was left alone on purpose.
  */
-refusal: Refusal | null, };
+refusal: Refusal | null, 
+/**
+ * The session was deleted, but its harness still has records of it.
+ */
+leftover: boolean, };

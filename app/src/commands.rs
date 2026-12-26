@@ -38,6 +38,12 @@ pub fn refresh(library: Shared) -> Reply<Snapshot> {
     reply(|| library.refresh().map(|_| library.snapshot()))
 }
 
+/// Delete what was in the trash for too long. Returns whether the list changed.
+#[tauri::command(async)]
+pub fn empty_expired(library: Shared) -> Reply<bool> {
+    reply(|| library.empty_expired())
+}
+
 /// The list as it was last read.
 #[tauri::command(async)]
 pub fn snapshot(library: Shared) -> Snapshot {

@@ -23,7 +23,7 @@ counted and rendered, and sends back keys.
 
 An adapter answers which threads are on disk (`discover`), what one of them says (`load`, `detail`,
 `blob`), which files belong to a session (`footprint`), and which sessions are open right now
-(`live`). It never changes a session file.
+(`live`). It never changes a session file or a database.
 
 Words used throughout the code:
 
@@ -105,6 +105,17 @@ Moving back (`transit::arrive`) unpacks into `.harness-history/arriving`, compar
 already, and renames the files into place, the main thread last. An imported backup goes the same way:
 it is checked, admitted to the trash and restored from there.
 
+Deleting for good (`farewell.rs`) removes the pack. A harness that also keeps records in databases
+deletes them itself before, since only it knows their layout and who is using them
+(`Adapter::traces`). It finds a session by its files, and gets them in a temporary folder that stands in
+for its home and holds nothing else, so that it cannot reach the files of another session. When the
+harness refuses, the session stays in the trash. Moving into the trash leaves these records alone: a
+restored session is what it was before.
+
+What was in the trash for longer than the user keeps it is deleted the same way, once per run and after
+the list is on the screen (`Library::empty_expired`). `Outcome::leftover` tells the page about records
+that nothing could delete.
+
 `transit::recover` runs at the start. Files in `leaving` are deleted only when they are marked as
 done or their pack holds all of them; otherwise they return to the harness.
 
@@ -118,8 +129,11 @@ Things that follow from the rule and are easy to break:
   pack has to hold exactly the files that the adapter assigns to the session.
 - A session that others continue from stays, or goes together with them (`Catalog::needing`,
   `Catalog::bases`). Batches are ordered by `in_order`.
-- Nothing is deleted for good while any file in the vault is unreadable, since it may depend on what
-  would be deleted.
+- Nothing is deleted for good while a pack or the home of a harness is unreadable, since a session in
+  there may depend on what would be deleted.
+- When the harness has a copy of a session again, or another session on any shelf has one of its threads,
+  the records belong to that one. Then only the pack is removed.
+- The threads to delete are taken from the files of a pack and not from its manifest.
 - `changing` orders changes within the app, the `lock` file in the vault between processes.
 
 A session that is left alone on purpose returns a `Refusal`. The page has a sentence for each of

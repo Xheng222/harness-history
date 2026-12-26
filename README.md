@@ -28,7 +28,7 @@ disk. It supports Claude Code and Codex.
 | --- | --- |
 | Delete | Packs the session into one compressed file in the trash and removes it from the harness |
 | Restore | Puts every file back where it was, byte for byte |
-| Delete permanently | Removes a session from the trash |
+| Delete permanently | Removes a session from the trash, and lets the harness delete what its databases know about it |
 | Back up, import | Writes the same pack into any folder, and puts it into its harness, also on another computer |
 | Export | Writes the conversation as Markdown |
 

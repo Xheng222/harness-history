@@ -16,10 +16,12 @@ use hh_claude::Claude;
 use hh_core::Adapter;
 use hh_core::BlobRef;
 use hh_core::Block;
+use hh_core::Eraser;
 use hh_core::HarnessInfo;
 use hh_core::Item;
 use hh_core::LoadOptions;
 use hh_core::Source;
+use hh_core::Traces;
 use hh_core::Transcript;
 use hh_core::blob::Blob;
 use hh_library::Library;
@@ -237,6 +239,7 @@ fn deleting_goes_through_the_trash() {
         }
         let library = open(fixture.folder.path());
         library.refresh().unwrap();
+        library.empty_expired().unwrap();
         library.snapshot().sessions.len()
     };
     let day = Duration::from_secs(24 * 60 * 60);
@@ -295,13 +298,32 @@ fn packs_of_the_former_archive_are_in_the_trash() {
     library.discard(&fixture.key(), |_| {}).unwrap();
     let vault = fixture.folder.path().join("data/vault");
     fs::rename(vault.join("trash"), vault.join("archive")).unwrap();
-    library.refresh().unwrap();
-    assert_eq!(library.snapshot().sessions.len(), 1);
+
+    // It was kept without a limit so far.
+    let name = format!("claude-{SESSION}.tar.zst");
+    let archived = vault.join("archive").join(&name);
+    let pack = fs::File::options().write(true).open(&archived).unwrap();
+    let year = Duration::from_secs(365 * 24 * 60 * 60);
+    pack.set_modified(SystemTime::now() - year).unwrap();
+    drop(pack);
+    library.set_keep_days(Some(30)).unwrap();
     let library = open(fixture.folder.path());
     library.refresh().unwrap();
-    let outcome = library
-        .restore(&[format!("trash:claude:{SESSION}")], |_| {})
-        .unwrap();
+    library.empty_expired().unwrap();
+
+    // Another copy of the same session takes the place of this one. Until then it
+    // may need others.
+    fs::create_dir(vault.join("archive")).unwrap();
+    fs::copy(vault.join("trash").join(name), &archived).unwrap();
+    let other = ["active:claude:other".to_owned()];
+    library.discard(&other, |_| {}).unwrap();
+    let delete = |key: &str| library.delete(&[key.into()], |_| {}).unwrap().remove(0);
+    let error = delete("trash:claude:other").error.unwrap();
+    assert!(error.contains("another copy"));
+    let trashed = [format!("trash:claude:{SESSION}")];
+    assert_eq!(delete(&trashed[0]).error, None);
+    assert_eq!(delete("trash:claude:other").error, None);
+    let outcome = library.restore(&trashed, |_| {}).unwrap();
     assert_eq!(outcome[0].error, None);
     assert!(!vault.join("archive").exists());
 }
@@ -366,6 +388,29 @@ fn nothing_is_deleted_while_a_pack_cannot_be_read() {
     fs::write(trash.join("claude-other.tar.zst"), "damaged").unwrap();
     let outcome = library.delete(&fixture.key(), |_| {}).unwrap();
     assert!(outcome[0].error.as_ref().unwrap().contains("claude-other"));
+}
+
+#[test]
+fn nothing_is_deleted_while_a_harness_cannot_be_read() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    library.discard(&fixture.key(), |_| {}).unwrap();
+    let projects = fixture.folder.path().join("home/projects");
+    fs::rename(&projects, projects.with_extension("away")).unwrap();
+    fs::write(&projects, "").unwrap();
+    let outcome = library.delete(&fixture.key(), |_| {}).unwrap();
+    assert!(outcome[0].error.as_ref().unwrap().contains("Claude Code"));
+    assert_eq!(fixture.packs().len(), 1);
+}
+
+#[test]
+fn a_setting_that_cannot_be_saved_is_not_used() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    library.set_keep_days(Some(7)).unwrap();
+    fs::create_dir(fixture.folder.path().join("data/state.tmp")).unwrap();
+    assert!(library.set_keep_days(None).is_err());
+    assert_eq!(library.snapshot().keep_days, Some(7));
 }
 
 /// Where files wait while a session leaves its harness.
@@ -549,6 +594,38 @@ fn files_behind_a_junction_stay() {
     assert!(other.join("arriving/unrelated").exists());
 }
 
+/// A pack with a changed manifest, and with one more file.
+fn repack(
+    pack: &[u8],
+    change: impl FnOnce(&mut serde_json::Value),
+    extra: Option<&str>,
+) -> Vec<u8> {
+    let mut old = tar::Archive::new(zstd::Decoder::new(pack).unwrap());
+    let mut new = tar::Builder::new(Vec::new());
+    let mut append = |path: &str, content: &[u8]| {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        new.append_data(&mut header, path, content).unwrap();
+    };
+    let mut change = Some(change);
+    for entry in old.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let path = entry.path().unwrap().to_string_lossy().into_owned();
+        let mut content = Vec::new();
+        entry.read_to_end(&mut content).unwrap();
+        if path == "manifest.json" {
+            let mut manifest = serde_json::from_slice(&content).unwrap();
+            change.take().unwrap()(&mut manifest);
+            content = serde_json::to_vec(&manifest).unwrap();
+        }
+        append(&path, &content);
+    }
+    if let Some(name) = extra {
+        append(&format!("home/{name}"), b"{}");
+    }
+    zstd::encode_all(&new.into_inner().unwrap()[..], 3).unwrap()
+}
+
 #[test]
 fn refuses_packs_that_are_not_in_order() {
     let fixture = Fixture::new();
@@ -562,32 +639,16 @@ fn refuses_packs_that_are_not_in_order() {
     let cut = folder.path().join("cut.tar.zst");
     fs::write(&cut, &bytes[..bytes.len() - 4]).unwrap();
 
-    // Adds a file to the archive, and to its manifest when `listed` is set.
+    // Adds a file to the pack, and to its manifest when `listed` is set.
     let plant = |name: &str, listed: bool| {
-        let mut archive = tar::Archive::new(zstd::Decoder::new(&bytes[..]).unwrap());
-        let mut out = tar::Builder::new(Vec::new());
-        let mut append = |path: &str, content: &[u8]| {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(content.len() as u64);
-            out.append_data(&mut header, path, content).unwrap();
-        };
-        for entry in archive.entries().unwrap() {
-            let mut entry = entry.unwrap();
-            let path = entry.path().unwrap().to_string_lossy().into_owned();
-            let mut content = Vec::new();
-            entry.read_to_end(&mut content).unwrap();
-            if path == "manifest.json" && listed {
-                let mut manifest: serde_json::Value = serde_json::from_slice(&content).unwrap();
-                let file = serde_json::json!({ "path": name, "bytes": 2, "modified": 0 });
-                manifest["files"].as_array_mut().unwrap().push(file);
-                content = serde_json::to_vec(&manifest).unwrap();
-            }
-            append(&path, &content);
-        }
-        append(&format!("home/{name}"), b"{}");
         let path = folder.path().join(format!("{listed}.tar.zst"));
-        let packed = zstd::encode_all(&out.into_inner().unwrap()[..], 3).unwrap();
-        fs::write(&path, packed).unwrap();
+        let file = serde_json::json!({ "path": name, "bytes": 2, "modified": 0 });
+        let forge = |manifest: &mut serde_json::Value| {
+            if listed {
+                manifest["files"].as_array_mut().unwrap().push(file);
+            }
+        };
+        fs::write(&path, repack(&bytes, forge, Some(name))).unwrap();
         path
     };
 
@@ -682,6 +743,8 @@ fn a_session_in_use_stays_in_place() {
 struct Hooked {
     claude: Claude,
     forks: bool,
+    /// Whether it has a program that deletes its records.
+    traces: fn() -> Traces,
     live: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
@@ -690,6 +753,7 @@ impl Hooked {
         Self {
             claude: Claude::new(folder.join("home")),
             forks: false,
+            traces: || Traces::None,
             live: Box::new(|| false),
         }
     }
@@ -739,6 +803,10 @@ impl Adapter for Hooked {
 
     fn footprint(&self, sources: &[&Source]) -> hh_core::Result<Vec<PathBuf>> {
         self.claude.footprint(sources)
+    }
+
+    fn traces(&self) -> hh_core::Result<Traces> {
+        Ok((self.traces)())
     }
 
     fn resume_command(&self, session: &str) -> Option<String> {
@@ -797,6 +865,14 @@ fn a_session_leaves_and_returns_together_with_its_forks() {
         .unwrap();
     assert!(restored.iter().all(|outcome| outcome.error.is_none()));
     assert_eq!(fixture.home(), before);
+
+    // Something else removed the main session.
+    fs::remove_file(fixture.main_path()).unwrap();
+    discard(std::slice::from_ref(&fork));
+    let restored = library
+        .restore(&["trash:claude:other".into()], |_| {})
+        .unwrap();
+    assert_eq!(restored[0].error, None);
 }
 
 #[test]
@@ -816,4 +892,117 @@ fn searches_words_in_every_thread() {
             .len(),
         3
     );
+}
+
+/// Deletes the main thread, as a harness would, or fails.
+struct Program {
+    works: bool,
+}
+
+impl Eraser for Program {
+    fn erase(&mut self, home: &Path, threads: &[&str]) -> hh_core::Result<()> {
+        assert!(threads.len() == 2 && !threads.contains(&"other"));
+        assert_eq!(walk(home).len(), 3);
+        let project = home.join("projects/F--work-atlas");
+        let main = project.join(format!("{}.jsonl", threads[0]));
+        assert!(main.exists() && project.join(threads[0]).join("subagents").exists());
+        anyhow::ensure!(self.works, "the program failed");
+        Ok(fs::remove_file(main)?)
+    }
+}
+
+#[test]
+fn the_harness_deletes_what_it_knows_about_a_session() {
+    let fixture = Fixture::new();
+    let with = |traces: fn() -> Traces| {
+        fixture.with(Hooked {
+            traces,
+            ..Hooked::over(fixture.folder.path())
+        })
+    };
+    let library = with(|| Traces::Erasable(Box::new(Program { works: false })));
+    library.discard(&fixture.key(), |_| {}).unwrap();
+    let trashed = [format!("trash:claude:{SESSION}")];
+    let home = fixture.home();
+
+    let outcome = library.delete(&trashed, |_| {}).unwrap().remove(0);
+    assert!(outcome.error.unwrap().contains("the program failed"));
+    assert_eq!((fixture.home(), fixture.packs().len()), (home.clone(), 1));
+
+    // A manifest cannot make the harness delete another session.
+    let pack = fixture.packs().remove(0);
+    let forge = |manifest: &mut serde_json::Value| {
+        let mut thread = manifest["threads"][0].clone();
+        thread["source"]["id"] = "other".into();
+        manifest["threads"].as_array_mut().unwrap().push(thread);
+    };
+    let forged = repack(&fs::read(&pack).unwrap(), forge, None);
+    fs::write(&pack, forged).unwrap();
+    let library = with(|| Traces::Erasable(Box::new(Program { works: true })));
+    assert_eq!(library.snapshot().sessions.len(), 2);
+    let outcome = library.delete(&trashed, |_| {}).unwrap().remove(0);
+    assert_eq!((outcome.error, outcome.leftover), (None, false));
+    assert_eq!((fixture.home(), fixture.packs().len()), (home, 0));
+    let erasing = fixture.folder.path().join("cache/erasing");
+    assert_eq!(walk(&erasing), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn records_of_a_session_that_the_harness_has_again_are_kept() {
+    let fixture = Fixture::new();
+    fixture.add_copy_to_trash();
+    let before = fixture.home();
+    let library = fixture.with(Hooked {
+        traces: || panic!("not asked"),
+        ..Hooked::over(fixture.folder.path())
+    });
+    let trashed = [format!("trash:claude:{SESSION}")];
+    let outcome = library.delete(&trashed, |_| {}).unwrap().remove(0);
+    assert_eq!((outcome.error, outcome.leftover), (None, false));
+    assert_eq!((fixture.home(), fixture.packs().len()), (before, 0));
+
+    let library = fixture.with(Hooked {
+        traces: || Traces::OutOfReach,
+        ..Hooked::over(fixture.folder.path())
+    });
+    library.discard(&fixture.key(), |_| {}).unwrap();
+    let outcome = library.delete(&trashed, |_| {}).unwrap().remove(0);
+    assert_eq!((outcome.error, outcome.leftover), (None, true));
+    assert_eq!(fixture.packs().len(), 0);
+}
+
+#[test]
+fn records_of_a_thread_that_another_session_has_too_are_kept() {
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    struct Counting;
+    impl Eraser for Counting {
+        fn erase(&mut self, _: &Path, _: &[&str]) -> hh_core::Result<()> {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    let fixture = Fixture::new();
+    let library = fixture.with(Hooked {
+        traces: || Traces::Erasable(Box::new(Counting)),
+        ..Hooked::over(fixture.folder.path())
+    });
+    let keys = |shelf: &str| [SESSION, "other"].map(|id| format!("{shelf}:claude:{id}"));
+    library.discard(&keys("active"), |_| {}).unwrap();
+    let mut packs = fixture.packs();
+    packs.retain(|path| path.ends_with("claude-other.tar.zst"));
+    let claim = |manifest: &mut serde_json::Value| {
+        let mut thread = manifest["threads"][0].clone();
+        thread["source"]["id"] = SESSION.into();
+        thread["source"]["parent"] = "other".into();
+        manifest["threads"].as_array_mut().unwrap().push(thread);
+    };
+    let claimed = repack(&fs::read(&packs[0]).unwrap(), claim, None);
+    fs::write(&packs[0], claimed).unwrap();
+
+    // The last one of them has nothing to share anymore.
+    let outcomes = library.delete(&keys("trash"), |_| {}).unwrap();
+    assert!(outcomes.iter().all(|outcome| outcome.error.is_none()));
+    assert_eq!([outcomes[0].leftover, outcomes[1].leftover], [true, false]);
+    assert_eq!(ASKED.load(Ordering::Relaxed), 1);
 }

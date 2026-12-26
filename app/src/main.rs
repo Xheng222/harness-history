@@ -69,6 +69,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::refresh,
+            commands::empty_expired,
             commands::thread,
             commands::detail,
             commands::saved_output,

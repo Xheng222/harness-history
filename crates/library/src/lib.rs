@@ -3,6 +3,7 @@
 
 mod catalog;
 mod export;
+mod farewell;
 mod files;
 mod index;
 mod pack;
@@ -13,6 +14,7 @@ mod vault;
 mod view;
 mod watch;
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::fs;
@@ -32,6 +34,7 @@ pub use catalog::Session;
 pub use catalog::Stats;
 use catalog::parse;
 use catalog::session_key;
+use farewell::Farewell;
 use hh_core::Adapter;
 use hh_core::Body;
 use hh_core::Context;
@@ -73,6 +76,8 @@ pub struct Library {
     vault: Vault,
     /// Packed sessions that were opened, laid out like a home directory.
     unpacked: PathBuf,
+    /// For the files of sessions that are deleted for good.
+    erasing: PathBuf,
     state: Mutex<State>,
     catalog: RwLock<Arc<Catalog>>,
     opened: Mutex<VecDeque<Arc<Opened>>>,
@@ -114,6 +119,8 @@ pub struct Outcome {
     pub error: Option<String>,
     /// Set when the session was left alone on purpose.
     pub refusal: Option<Refusal>,
+    /// The session was deleted, but its harness still has records of it.
+    pub leftover: bool,
 }
 
 impl Outcome {
@@ -125,6 +132,7 @@ impl Outcome {
                 .as_ref()
                 .and_then(|error| error.downcast_ref().copied()),
             error: error.map(|error| format!("{error:#}")),
+            leftover: false,
         }
     }
 }
@@ -171,8 +179,10 @@ impl Library {
     /// `data` holds what cannot be rebuilt: the vault and the state. `cache`
     /// can be deleted.
     pub fn open(adapters: Vec<Arc<dyn Adapter>>, data: &Path, cache: &Path) -> Self {
-        let unpacked = cache.join("unpacked");
-        let _ = fs::remove_dir_all(&unpacked);
+        let (unpacked, erasing) = (cache.join("unpacked"), cache.join("erasing"));
+        for folder in [&unpacked, &erasing] {
+            let _ = fs::remove_dir_all(folder);
+        }
         let vault = Vault::new(data.join("vault"));
         Self {
             unsettled: vault.settle(&adapters),
@@ -180,6 +190,7 @@ impl Library {
             index: Index::open(cache),
             vault,
             unpacked,
+            erasing,
             state: Mutex::new(State::open(data)),
             catalog: RwLock::default(),
             opened: Mutex::default(),
@@ -200,20 +211,13 @@ impl Library {
     /// Read what is on disk. Returns whether the list changed.
     pub fn refresh(&self) -> Result<bool> {
         let _changing = self.changing.lock().unwrap();
-        if self.emptied.swap(true, Ordering::Relaxed) {
-            return self.rebuild();
-        }
-        let _lock = self.vault.lock()?;
-        let changed = self.rebuild()?;
-        if self.empty_expired_trash() {
-            self.rebuild()?;
-        }
-        Ok(changed)
+        self.rebuild()
     }
 
     fn rebuild(&self) -> Result<bool> {
         let mut catalog = Catalog::build(&self.adapters, &self.index, &self.vault)?;
         catalog.stats.problems.extend_from_slice(&self.unsettled);
+        catalog.unreadable.extend_from_slice(&self.unsettled);
         let mut unpacked = HashSet::new();
         for record in catalog.records.values() {
             let Some(pack) = &record.pack else {
@@ -540,10 +544,16 @@ impl Library {
     pub fn restore(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
         let _changing = self.changing.lock().unwrap();
         let _lock = self.vault.lock()?;
-        self.bring_back(keys, progress)
+        // A session that had lost what it continues from returns as it was.
+        self.bring_back(keys, progress, true)
     }
 
-    fn bring_back(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
+    fn bring_back(
+        &self,
+        keys: &[String],
+        progress: impl Fn(usize),
+        or_lost: bool,
+    ) -> Result<Vec<Outcome>> {
         let packed_bases = |catalog: &Catalog, key: &str| {
             let mut bases = catalog.bases(key);
             bases.retain(|key| catalog.records[key].pack.is_some());
@@ -552,7 +562,7 @@ impl Library {
         self.change_locked(keys, progress, packed_bases, |batch, _, record| {
             let pack = record.pack.as_ref();
             let pack = pack.context("the session is not in the trash")?;
-            let is_complete = batch.catalog.is_complete(record, &batch.done);
+            let is_complete = batch.catalog.is_complete(record, &batch.done, or_lost);
             ensure!(is_complete, Refusal::Incomplete);
             let present = batch.catalog.present(record);
             self.vault.restore(pack, &*record.adapter, &present)
@@ -562,16 +572,24 @@ impl Library {
     /// Delete sessions in the trash for good.
     pub fn delete(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
         let first = needing_among(keys);
-        self.change(keys, progress, first, |batch, session, record| {
+        let farewell = RefCell::new(Farewell::new(&self.erasing));
+        let mut outcomes = self.change(keys, progress, first, |batch, session, record| {
             let pack = record.pack.as_ref();
             let pack = pack.context("move the session to the trash first")?;
             let needing = batch.catalog.needing(&session.key);
             ensure!(batch.has_done(&needing), Refusal::Needed);
-            if let Some(unreadable) = batch.catalog.unreadable.first() {
-                anyhow::bail!("a file that may depend on it cannot be read: {unreadable}");
+            if self.vault.give_way(pack)? {
+                return Ok(());
             }
-            Ok(fs::remove_file(&pack.path)?)
-        })
+            if let Some(unreadable) = batch.catalog.unreadable.first() {
+                anyhow::bail!("something that may depend on it cannot be read: {unreadable}");
+            }
+            farewell.borrow_mut().delete(&session.key, batch.catalog)
+        })?;
+        for outcome in &mut outcomes {
+            outcome.leftover = farewell.borrow().left_records_of(&outcome.key);
+        }
+        Ok(outcomes)
     }
 
     /// Write copies of sessions into a folder, with those they continue from.
@@ -634,7 +652,7 @@ impl Library {
         };
         let admitted: Vec<Result<String>> = paths.iter().map(admit).collect();
         let keys: Vec<String> = admitted.iter().flatten().cloned().collect();
-        let restored = self.bring_back(&keys, |_| {})?;
+        let restored = self.bring_back(&keys, |_| {}, false)?;
         let catalog = self.catalog();
         let mut outcomes = Vec::new();
         for (path, admitted) in paths.iter().zip(admitted) {
@@ -708,29 +726,48 @@ impl Library {
 
     pub fn set_keep_days(&self, days: Option<u32>) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        state.keep_days = days;
-        state.save()
+        let mut changed = state.clone();
+        changed.keep_days = days;
+        changed.save()?;
+        *state = changed;
+        Ok(())
     }
 
     /// Delete what has been in the trash for longer than the user wants to keep
-    /// it. Returns whether something was deleted.
-    fn empty_expired_trash(&self) -> bool {
-        let Some(days) = self.state.lock().unwrap().keep_days else {
-            return false;
+    /// it, as far as the last refresh knows. Returns whether something was
+    /// deleted. A harness may have to start its program for this.
+    pub fn empty_expired(&self) -> Result<bool> {
+        let days = self.state.lock().unwrap().keep_days;
+        let has_run = self.emptied.swap(true, Ordering::Relaxed);
+        let Some(days) = days.filter(|_| !has_run) else {
+            return Ok(false);
         };
         let oldest = files::now() - Millis::from(days) * 24 * 60 * 60 * 1000;
+        let is_expired = |record: &Record| {
+            let pack = record.pack.as_ref();
+            pack.is_some_and(|pack| pack.stored_at < oldest)
+        };
+        if !self.catalog().records.values().any(is_expired) {
+            return Ok(false);
+        }
+        let _changing = self.changing.lock().unwrap();
+        let _lock = self.vault.lock()?;
+        self.rebuild()?;
         let catalog = self.catalog();
         // Something that could not be read may depend on what is in the trash.
         if !catalog.stats.problems.is_empty() {
-            return false;
+            return Ok(false);
         }
-        let packs = catalog.records.iter().filter_map(|(key, record)| {
-            let pack = record.pack.as_ref()?;
-            let is_expired = pack.stored_at < oldest;
-            (is_expired && catalog.needing(key).is_empty()).then_some(pack)
-        });
-        let deleted = packs.filter(|pack| fs::remove_file(&pack.path).is_ok());
-        deleted.count() > 0
+        let expired = catalog.records.iter();
+        let expired =
+            expired.filter(|(key, record)| is_expired(record) && catalog.needing(key).is_empty());
+        let mut farewell = Farewell::new(&self.erasing);
+        let deleted = expired.filter(|(key, _)| farewell.delete(key, &catalog).is_ok());
+        let has_deleted = deleted.count() > 0;
+        if has_deleted {
+            self.rebuild()?;
+        }
+        Ok(has_deleted)
     }
 }
 

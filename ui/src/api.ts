@@ -21,6 +21,7 @@ function batch(command: string, args: Record<string, unknown>, onProgress: Progr
 
 export const api = {
   refresh: () => invoke<Snapshot>("refresh"),
+  emptyExpired: () => invoke<boolean>("empty_expired"),
   snapshot: () => invoke<Snapshot>("snapshot"),
   onChanged: (handler: () => void) => listen("changed", handler),
 

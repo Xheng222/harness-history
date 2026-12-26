@@ -111,7 +111,15 @@ impl<'a> Leaving<'a> {
 /// Files with the same content are accepted, so that a restore that was
 /// interrupted can be repeated. The main thread comes last, because the harness
 /// ignores the other files without it.
-pub fn arrive(pack: &Pack, adapter: &dyn Adapter, place: &Path, present: &[&Source]) -> Result<()> {
+///
+/// Returns the ids of the threads that are in these files, the main one first.
+/// The manifest may name others.
+pub fn arrive(
+    pack: &Pack,
+    adapter: &dyn Adapter,
+    place: &Path,
+    present: &[&Source],
+) -> Result<Vec<String>> {
     let home = adapter.home();
     let folder = Path::new(FOLDER).join(ARRIVING).join(place);
     refuse_links(home, &folder.join(FILES))?;
@@ -120,9 +128,13 @@ pub fn arrive(pack: &Pack, adapter: &dyn Adapter, place: &Path, present: &[&Sour
         fs::remove_dir_all(&folder)?;
     }
     let from = folder.join(FILES);
-    let result = pack
-        .unpack(adapter, &from)
-        .and_then(|_| place_files(pack, adapter, &from, present));
+    let result = pack.unpack(adapter, &from).and_then(|unpacked| {
+        let mut threads = unpacked.discover()?;
+        threads.retain(|thread| thread.session == pack.manifest.session);
+        threads.sort_by_key(|thread| thread.parent.is_some());
+        place_files(pack, adapter, &from, present)?;
+        Ok(threads.into_iter().map(|thread| thread.id).collect())
+    });
     clear(home, &folder);
     result
 }

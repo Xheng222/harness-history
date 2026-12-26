@@ -37,6 +37,10 @@ async function update(get: () => Promise<Snapshot>) {
 export async function start() {
   await refresh();
   await api.onChanged(follow);
+  // Nothing waits for this, since it can start the program of a harness.
+  void attempt(async () => {
+    if (await api.emptyExpired()) await follow();
+  });
 }
 
 export const refresh = () => attempt(() => update(api.refresh));
@@ -255,8 +259,22 @@ export const askToDelete = (keys: string[]) => setState({ deleting: keys });
 
 export function remove(keys: string[]) {
   setState({ deleting: null });
-  return run(keys, api.delete, ({ length }) =>
-    toast({ tone: "plain", text: text().deleted(length) }),
+  // Harnesses that still have records of what was deleted.
+  const kept = new Set<string>();
+  const work: Work = async (keys, onProgress) => {
+    const outcomes = await api.delete(keys, onProgress);
+    for (const { key, leftover } of outcomes) {
+      const harness = getState().harnesses.find(({ id }) => id === key.split(":")[1]);
+      if (leftover && harness) kept.add(harness.name);
+    }
+    return outcomes;
+  };
+  return run(keys, work, ({ length }) =>
+    toast({
+      tone: "plain",
+      text: text().deleted(length),
+      detail: kept.size > 0 ? text().leftover([...kept].join(", ")) : undefined,
+    }),
   );
 }
 

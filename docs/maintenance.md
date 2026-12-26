@@ -90,6 +90,8 @@ What an adapter has to get right beyond the text of its threads:
 - `discover` runs on every refresh and must not read whole threads.
 - `live` fails when it cannot tell. A wrong "no" lets a session be moved while it is written.
 - `base` names a thread of another session whose file is needed.
+- `traces` is needed when the harness keeps databases about its sessions. The harness deletes from them,
+  never the adapter.
 - `footprint` gives the same answer after a session was unpacked into an empty home. Restoring and
   importing check this.
 
@@ -153,6 +155,7 @@ it, and more sizes than the app needs. They are inputs of the build.
 | "is in use" when a session is deleted | A program has one of its files open, often a harness or an editor |
 | A session is shown but cannot be moved | Two files have its id, usually after a project folder was copied |
 | The trash is not emptied | A file in the vault or a thread cannot be read. The settings name it |
+| A session of Codex cannot be deleted for good | The message tells why: Codex is using it, is still indexing, or is too old. The session stays in the trash |
 | `.harness-history` in a harness home | A move was interrupted. The next start finishes or undoes it |
 | New Codex titles appear late | Its database is read without the write ahead log, so that nothing is written there |
 | `linker stdout` warning in a debug build | Harmless output of the MSVC linker |

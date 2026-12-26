@@ -36,6 +36,27 @@ pub struct LoadOptions {
     pub tool_text: bool,
 }
 
+/// What a harness knows about its sessions besides their files, such as rows in
+/// a database.
+pub enum Traces {
+    /// Nothing.
+    None,
+    /// The harness deletes them when it is asked to.
+    Erasable(Box<dyn Eraser>),
+    /// There are some that nothing here can have deleted, because the program
+    /// of the harness is missing or keeps them somewhere else.
+    OutOfReach,
+}
+
+/// Has a harness delete sessions for good. Made for one batch.
+pub trait Eraser {
+    /// Delete all traces of a session. `threads` are the ids of its threads,
+    /// the main one first. The temporary `home` contains only this session's
+    /// files. The harness may delete them. The path is the same throughout
+    /// the batch. On error the session stays in the trash for another try.
+    fn erase(&mut self, home: &Path, threads: &[&str]) -> Result<()>;
+}
+
 /// Reads the history one harness keeps under its home directory.
 ///
 /// An adapter describes data and never moves or deletes session files. Whatever
@@ -94,6 +115,11 @@ pub trait Adapter: Send + Sync {
     /// of their files.
     fn retention(&self) -> Option<Duration> {
         None
+    }
+
+    /// Asked before sessions are deleted for good, not when they are moved.
+    fn traces(&self) -> Result<Traces> {
+        Ok(Traces::None)
     }
 
     /// Shell command that continues the session in its harness.

@@ -6,6 +6,7 @@ use std::fs::{self};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use anyhow::ensure;
 use hh_core::Adapter;
@@ -76,24 +77,33 @@ impl Vault {
             let result = transit::recover(adapter.home(), find);
             Some(format!("{}: {:#}", adapter.info().name, result.err()?))
         };
-        let mut problems: Vec<String> = adapters.iter().filter_map(recover).collect();
-        problems.extend(self.adopt_archive());
-        problems
+        adapters.iter().filter_map(recover).collect()
     }
 
-    /// Version 0.1 had an archive next to the trash.
-    fn adopt_archive(&self) -> Vec<String> {
-        let archive = self.folder.join("archive");
+    /// Version 0.1 had an archive next to the trash. Its packs count as deleted
+    /// now. Returns what could not be moved.
+    fn adopt_archive(&self) -> Result<Vec<String>> {
+        let archive = self.archive();
         let adopt = |entry: DirEntry| {
             let from = entry.path();
-            let moved = fs::create_dir_all(self.trash())
-                .and_then(|()| move_new(&from, &self.trash().join(entry.file_name())));
+            let to = self.trash().join(entry.file_name());
+            if to.exists() {
+                let from = from.display();
+                return Some(format!(
+                    "{from}: the trash has another copy of this session"
+                ));
+            }
+            let file = File::options().write(true).open(&from);
+            let moved = file
+                .and_then(|file| file.set_modified(SystemTime::now()))
+                .and_then(|()| fs::create_dir_all(self.trash()))
+                .and_then(|()| move_new(&from, &to));
             Some(format!("{}: {}", from.display(), moved.err()?))
         };
-        let packs = entries(&archive).unwrap_or_default().into_iter();
-        let problems = packs.filter_map(adopt).collect();
+        let packs = entries(&archive).with_context(|| archive.display().to_string())?;
+        let problems = packs.into_iter().filter_map(adopt).collect();
         let _ = fs::remove_dir(archive);
-        problems
+        Ok(problems)
     }
 
     /// Keep other instances of the app from moving sessions while the result is
@@ -107,6 +117,10 @@ impl Vault {
         Ok(file)
     }
 
+    fn archive(&self) -> PathBuf {
+        self.folder.join("archive")
+    }
+
     fn trash(&self) -> PathBuf {
         self.folder.join(Shelf::Trash.name())
     }
@@ -114,7 +128,9 @@ impl Vault {
     /// All packs, and what is wrong with files that are none.
     pub fn list(&self) -> (Vec<Pack>, Vec<String>) {
         let mut paths = Vec::new();
-        let mut problems = Vec::new();
+        let mut problems = self
+            .adopt_archive()
+            .unwrap_or_else(|error| vec![format!("{error:#}")]);
         match entries(&self.trash()) {
             Ok(entries) => paths.extend(entries.into_iter().map(|entry| entry.path())),
             Err(error) => problems.push(format!("{}: {error}", self.trash().display())),
@@ -170,6 +186,17 @@ impl Vault {
             let _ = fs::remove_dir(home.join(folder));
         }
         Ok(())
+    }
+
+    /// Delete a pack if the former archive has another one of the session,
+    /// which takes its place.
+    pub fn give_way(&self, pack: &Pack) -> Result<bool> {
+        let name = pack.path.file_name().context("no file name")?;
+        let has_other = self.archive().join(name).try_exists()?;
+        if has_other {
+            fs::remove_file(&pack.path)?;
+        }
+        Ok(has_other)
     }
 
     /// Put a session back into its harness and remove the pack. `present` are

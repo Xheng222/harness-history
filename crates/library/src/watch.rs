@@ -50,9 +50,9 @@ pub fn watch(library: &Arc<Library>, changed: impl Fn() + Send + 'static) -> Res
                 let Some(library) = library.upgrade() else {
                     return;
                 };
-                let started = Instant::now();
                 let has_changed = library.refresh().unwrap_or(false);
-                took = started.elapsed();
+                // Without the time it had to wait for a batch.
+                took = Duration::from_millis(library.catalog().stats.ms.into());
                 if has_changed {
                     changed();
                 }

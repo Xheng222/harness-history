@@ -76,8 +76,8 @@ pub struct Catalog {
     pub sessions: Vec<Session>,
     pub records: HashMap<String, Record>,
     pub stats: Stats,
-    /// Files in the vault that could not be read. A session in one of them may
-    /// need others.
+    /// What could not be read of the harnesses and the vault. A session in
+    /// there may need others.
     pub unreadable: Vec<String>,
 }
 
@@ -172,6 +172,7 @@ impl Catalog {
     pub fn build(adapters: &[Arc<dyn Adapter>], index: &Index, vault: &Vault) -> Result<Self> {
         let started = Instant::now();
         let mut stats = Stats::default();
+        let mut unreadable = Vec::new();
         let mut found = Vec::new();
         for adapter in adapters {
             let info = adapter.info();
@@ -182,7 +183,7 @@ impl Catalog {
                     revision: info.revision,
                     source,
                 })),
-                Err(error) => stats.problems.push(format!("{}: {error:#}", info.name)),
+                Err(error) => unreadable.push(format!("{}: {error:#}", info.name)),
             }
         }
         stats.threads = found.len() as u32;
@@ -217,7 +218,8 @@ impl Catalog {
         }
 
         let mut records: Vec<Record> = groups.into_values().collect();
-        let (packs, unreadable) = vault.list();
+        let (packs, broken) = vault.list();
+        unreadable.extend(broken);
         stats.problems.extend_from_slice(&unreadable);
         for pack in packs {
             let harness = pack.manifest.harness.clone();
@@ -331,15 +333,30 @@ impl Catalog {
     }
 
     /// Whether the harness has everything that a session continues from, once
-    /// the sessions in `arrived` are back.
-    pub fn is_complete(&self, record: &Record, arrived: &HashSet<String>) -> bool {
+    /// the sessions in `arrived` are back. What is on no shelf at all is lost,
+    /// which `or_lost` accepts.
+    pub fn is_complete(&self, record: &Record, arrived: &HashSet<String>, or_lost: bool) -> bool {
         record.bases().all(|base| {
-            self.records.iter().any(|(key, other)| {
-                (other.pack.is_none() || arrived.contains(key))
-                    && other.harness == record.harness
-                    && other.owns(base)
-            })
+            let owners = self.records.iter();
+            let mut owners = owners
+                .filter(|(_, other)| other.harness == record.harness && other.owns(base))
+                .peekable();
+            (or_lost && owners.peek().is_none())
+                || owners.any(|(key, other)| other.pack.is_none() || arrived.contains(key))
         })
+    }
+
+    /// Whether another session has a thread too, on whatever shelf. The ones in
+    /// `gone` were deleted since.
+    pub fn shares(&self, key: &str, thread: &str, gone: &HashSet<String>) -> bool {
+        let Some(record) = self.records.get(key) else {
+            return false;
+        };
+        let mut others = self
+            .records
+            .iter()
+            .filter(|(other, _)| *other != key && !gone.contains(*other));
+        others.any(|(_, other)| other.harness == record.harness && other.owns(thread))
     }
 
     /// Threads of the same session that the harness has already.
