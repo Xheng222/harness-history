@@ -146,6 +146,8 @@ each file with size and time.
 - What the reader opened in a thread lives in `reading.ts`, because rows are unmounted when they
   leave the screen.
 - Search words are marked with the CSS Custom Highlight API, which leaves the document alone.
+- `Resizer` changes the width of a panel. While it is dragged only a CSS variable changes, and nothing
+  is rendered.
 - `pageMenu.ts` replaces the menu of the browser everywhere, and `tauri.conf.json` turns its keys off.
 - Colors, times and curves are variables in `styles/base.css`. Movement uses `transform` and
   `opacity`. What opens and closes is wrapped in `Collapse`.

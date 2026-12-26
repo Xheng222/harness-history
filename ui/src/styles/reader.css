@@ -6,6 +6,8 @@
   overflow: hidden;
   background: var(--ground);
   container: reader / inline-size;
+  /* The inspector leaves enough room to read. */
+  --aside: min(var(--inspector), 100cqw - 460px);
 }
 
 /* The window controls lie over the right end of the bar. */
@@ -793,7 +795,7 @@ button.divider:hover {
 }
 
 .reader:has(.inspector-slot[data-open]) .find {
-  right: 314px;
+  right: calc(var(--aside) + 22px);
 }
 
 @keyframes drop {
@@ -949,6 +951,7 @@ button.divider:hover {
 /* Inspector */
 
 .inspector-slot {
+  position: relative;
   flex: none;
   width: 0;
   overflow: hidden;
@@ -956,11 +959,11 @@ button.divider:hover {
 }
 
 .inspector-slot[data-open] {
-  width: 292px;
+  width: var(--aside);
 }
 
 .inspector {
-  width: 292px;
+  width: var(--aside);
   height: 100%;
   padding: 10px 8px 30px 18px;
   border-left: 1px solid var(--line);
@@ -1139,6 +1142,10 @@ button.divider:hover {
 
   .reader:has(.inspector-slot[data-open]) .find {
     right: 22px;
+  }
+
+  .reader-body {
+    --aside: min(var(--inspector), 100cqw - 60px);
   }
 
   /* No room beside the thread: the inspector lies over it. */

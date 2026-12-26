@@ -1,12 +1,53 @@
+/* The widths of the panels are set by their edges, in `Resizer.tsx`. The list gives way before the
+   thread becomes too narrow to read. */
 .app {
+  --left: 0px;
   display: grid;
-  grid-template-columns: 0 336px minmax(0, 1fr);
+  grid-template-columns:
+    var(--left) min(var(--list), max(280px, 100vw - var(--left) - 460px)) minmax(0, 1fr);
   height: 100%;
   transition: grid-template-columns var(--slow) var(--out);
 }
 
 .app[data-sidebar] {
-  grid-template-columns: 224px 336px minmax(0, 1fr);
+  --left: var(--sidebar);
+}
+
+.resizer {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 3;
+  width: 7px;
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--text-3);
+  opacity: 0;
+  transition: opacity var(--medium);
+}
+
+.resizer:hover::before {
+  opacity: 0.5;
+  /* Not for a pointer that only passes by. */
+  transition-delay: 150ms;
+}
+
+.resizer:active::before,
+.resizer:focus-visible::before {
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+:root[data-resizing] .app,
+:root[data-resizing] .inspector-slot {
+  transition: none;
 }
 
 .bar {
@@ -59,7 +100,7 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 224px;
+  width: var(--sidebar);
   height: 100%;
   opacity: 0;
   translate: -24px 0;
@@ -693,14 +734,18 @@
 @media (max-width: 1040px) {
   .app,
   .app[data-sidebar] {
-    grid-template-columns: 0 300px minmax(0, 1fr);
+    --left: 0px;
+  }
+
+  .list > .resizer {
+    display: none;
   }
 
   .sidebar-slot {
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 6;
-    width: 224px;
+    width: var(--sidebar);
     visibility: hidden;
     translate: -100% 0;
     transition:

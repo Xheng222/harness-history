@@ -4,6 +4,7 @@ import * as actions from "../actions";
 import type { ThreadView } from "../bindings/ThreadView";
 import { IconButton } from "../components/Button";
 import { openMenu } from "../components/Menu";
+import { Resizer } from "../components/Resizer";
 import { ShelfButtons } from "../components/ShelfButtons";
 import { sessionMenu } from "../components/sessionMenu";
 import { baseName, duration, fullTime, modelName } from "../format";
@@ -38,6 +39,7 @@ export function Reader() {
           <Icon.sessions />
           <p>{text.noSelection}</p>
         </div>
+        <Resizer panel="list" side="left" />
       </main>
     );
   }
@@ -58,9 +60,11 @@ export function Reader() {
           onTop={setAtTop}
         />
         <div className="inspector-slot" data-open={details || undefined}>
+          <Resizer panel="inspector" side="right" />
           <Inspector view={view} inert={!details} onJump={(item) => thread.current?.reveal(item)} />
         </div>
       </div>
+      <Resizer panel="list" side="left" />
     </main>
   );
 }

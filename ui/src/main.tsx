@@ -8,8 +8,10 @@ import { createRoot } from "react-dom/client";
 
 import { applyTheme, start } from "./actions";
 import { App } from "./App";
+import { applyWidths } from "./components/Resizer";
 
 applyTheme();
+applyWidths();
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);
 

@@ -13,6 +13,7 @@ import { type Sort, getState, setState, useStore } from "../store";
 import { IconButton } from "./Button";
 import { openMenu } from "./Menu";
 import { Tail } from "./Tail";
+import { Resizer } from "./Resizer";
 import { ShelfButtons } from "./ShelfButtons";
 import { sessionMenu } from "./sessionMenu";
 import { VirtualList, type VirtualListHandle } from "./VirtualList";
@@ -59,6 +60,7 @@ export function SessionList() {
         <VirtualList ref={handle} rows={list} height={height} render={render} />
       </div>
       <BatchBar />
+      <Resizer panel="sidebar" side="left" />
     </section>
   );
 }

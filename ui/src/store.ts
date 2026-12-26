@@ -11,6 +11,7 @@ import type { Language } from "./i18n";
 
 export type Sort = "updated" | "created" | "size" | "prompts";
 export type Theme = "system" | "light" | "dark";
+export type Panel = "sidebar" | "list" | "inspector";
 
 export interface Toast {
   id: number;
@@ -59,6 +60,7 @@ export interface State {
   /** The sidebar of a narrow window. It lies over the list and closes after use. */
   drawer: boolean;
   details: boolean;
+  widths: Record<Panel, number>;
   settings: boolean;
   theme: Theme;
   language: Language;
@@ -69,7 +71,7 @@ export interface State {
   toasts: Toast[];
 }
 
-const REMEMBERED = ["sort", "sidebar", "details", "theme", "language"] as const;
+const REMEMBERED = ["sort", "sidebar", "details", "widths", "theme", "language"] as const;
 const STORAGE = "preferences";
 
 function remembered(): Partial<State> {
@@ -103,6 +105,7 @@ let state: State = {
   sidebar: true,
   drawer: false,
   details: false,
+  widths: { sidebar: 224, list: 336, inspector: 292 },
   settings: false,
   theme: "system",
   language: navigator.language.startsWith("zh") ? "zh" : "en",

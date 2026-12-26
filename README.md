@@ -59,6 +59,8 @@ that is restored counts as used on that day, so that it is not deleted right awa
 | `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions |
 | `Ctrl B`, `Ctrl I` | Sidebar, details |
 
+The edges between the panels can be dragged. A double click sets the usual width again.
+
 ## Where things are
 
 | Path on Windows | Content |
