@@ -12,7 +12,7 @@ disk. It supports Claude Code and Codex.
 - Prompts and answers are in the foreground. The work between them (commands, edits, reads,
   thinking) is folded into one line and opens step by step, with diffs, highlighted code,
   terminal colors and images.
-- Sub agents open as threads of their own, and the way back stays visible. Compaction, model
+- Sub agents open as sessions of their own, and the way back stays visible. Compaction, model
   changes, interruptions and rewound branches are shown where they happened.
 - A side panel lists facts, tokens, sub agents and changed files. An outline of all prompts
   unfolds at the right edge.
@@ -51,10 +51,10 @@ that is restored counts as used on that day, so that it is not deleted right awa
 | Keys | Action |
 | --- | --- |
 | `Ctrl K` | Search all sessions |
-| `Ctrl F` | Find in the open thread |
+| `Ctrl F` | Find in the open session |
 | `↑` `↓` | Previous or next session |
 | `Alt ↑` `Alt ↓` | Previous or next prompt |
-| `Alt ←` | Back to the parent thread |
+| `Alt ←` | Back from a sub agent |
 | `Delete` | Move to the trash |
 | `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions |
 | `Ctrl B`, `Ctrl I` | Sidebar, details |

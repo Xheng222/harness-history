@@ -204,16 +204,8 @@
 
 .sidebar footer {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  justify-content: space-between;
   padding: 8px 10px;
-}
-
-.stats {
-  flex: 1;
-  color: var(--text-3);
-  font-size: 12px;
-  text-align: center;
 }
 
 /* Session list */

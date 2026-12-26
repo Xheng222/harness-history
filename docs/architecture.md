@@ -38,6 +38,8 @@ Words used throughout the code:
 | Shelf | `active` in the harness, or `trash` |
 | Pack | A session in one `.tar.zst` file. Every session in the trash is one |
 
+The page says *session* for threads of sub agents too.
+
 `load` keeps the conversation and one line per tool call. The input and output of a call stay in the
 file and are read through the spans of the item when it is opened. This keeps a thread of hundreds
 of megabytes small in memory and quick to show.

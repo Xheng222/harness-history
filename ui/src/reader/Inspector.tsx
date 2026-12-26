@@ -65,7 +65,7 @@ export function Inspector({ view, inert, onJump }: Props) {
 
       <h3>
         {text.tokens}
-        <small>{count(total(isAgent ? head.usage : session.usage), language)}</small>
+        <small>{count(total(isAgent ? head.usage : session.usage))}</small>
       </h3>
       <Tokens usage={isAgent ? head.usage : session.usage} />
 
@@ -116,7 +116,6 @@ const total = (usage: Usage) =>
 
 function Tokens({ usage }: { usage: Usage }) {
   const text = useText();
-  const language = useStore((state) => state.language);
   const parts = [
     { name: text.tokenCacheRead, value: usage.cache_read, tone: "read" },
     { name: text.tokenCacheWrite, value: usage.cache_write, tone: "write" },
@@ -137,7 +136,7 @@ function Tokens({ usage }: { usage: Usage }) {
               <i data-tone={tone} />
               {name}
             </dt>
-            <dd>{count(value, language)}</dd>
+            <dd>{count(value)}</dd>
           </div>
         ))}
       </dl>

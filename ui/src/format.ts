@@ -72,11 +72,9 @@ export function size(bytes: number) {
   return `${value < 10 && unit > 1 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
-export const count = (value: number, language: Language) =>
-  new Intl.NumberFormat(locales[language], {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(value);
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+/** `1.2M` in every language. */
+export const count = (value: number) => compact.format(value);
 
 /** Last part of a path. */
 export const baseName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path;

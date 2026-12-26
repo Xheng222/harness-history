@@ -98,13 +98,16 @@ export function Sidebar() {
           label={text.settings}
           onClick={() => setState({ settings: true })}
         />
-        <span
-          className="stats"
-          data-tip={stats ? text.lastScan(stats.ms, stats.parsed) : undefined}
-        >
-          {stats && text.threads(stats.threads)}
-        </span>
-        <IconButton icon={Icon.refresh} label={text.refresh} onClick={refresh} />
+        <IconButton
+          icon={Icon.refresh}
+          label={stats ? text.refreshed(stats.ms) : text.refresh}
+          onClick={(event) => {
+            const turn = { rotate: ["0deg", "180deg"] };
+            const icon = event.currentTarget.firstElementChild;
+            icon?.animate(turn, { duration: 450, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" });
+            void refresh();
+          }}
+        />
       </footer>
     </nav>
   );
