@@ -1462,15 +1462,19 @@ dependencies = [
 name = "hh-codex"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "dirs 6.0.0",
  "hh-core",
+ "libc",
  "memchr",
  "rayon",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
+ "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 

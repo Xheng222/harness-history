@@ -17,6 +17,46 @@ fn fixture() -> Codex {
     Codex::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/home"))
 }
 
+#[test]
+fn a_missing_rollout_folder_is_empty_but_a_broken_one_fails_discovery() {
+    for folder in ["sessions", "archived_sessions"] {
+        let home = TempDir::new().unwrap();
+        let adapter = Codex::new(home.path().to_owned());
+        assert!(adapter.discover().unwrap().is_empty());
+        fs::write(home.path().join(folder), []).unwrap();
+        assert!(adapter.discover().is_err());
+    }
+}
+
+#[test]
+fn only_the_root_of_a_rollout_tree_can_be_a_link() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir as symlink;
+
+    let home = TempDir::new().unwrap();
+    let adapter = Codex::new(home.path().to_owned());
+    for name in ["sessions", "archived_sessions"] {
+        let target = home.path().join(format!("real-{name}"));
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join(format!("rollout-{name}.jsonl")), "{}").unwrap();
+        let link = symlink(&target, home.path().join(name));
+        #[cfg(windows)]
+        if link.as_ref().is_err_and(|e| e.raw_os_error() == Some(1314)) {
+            return; // Creating a symlink requires Developer Mode or the symlink privilege.
+        }
+        link.unwrap();
+        let nested = home.path().join(format!("nested-{name}"));
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("rollout-hidden.jsonl"), "{}").unwrap();
+        symlink(nested, target.join("nested")).unwrap();
+    }
+    let found = tree(&adapter);
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|thread| thread.id != "hidden"));
+}
+
 fn tree(adapter: &Codex) -> Vec<Source> {
     let mut sources = adapter.discover().unwrap();
     sources.sort_by(|a, b| a.id.cmp(&b.id));

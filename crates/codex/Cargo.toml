@@ -9,15 +9,27 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyhow.workspace = true
 hh-core.workspace = true
 dirs.workspace = true
 memchr.workspace = true
 rayon.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
 serde.workspace = true
 serde_json.workspace = true
+uuid = "1"
 walkdir.workspace = true
 zstd.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile.workspace = true
+
+[[test]]
+name = "erase"
+harness = false

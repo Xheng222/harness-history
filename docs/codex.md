@@ -20,10 +20,12 @@ The home is `$CODEX_HOME` or `~/.codex`. Both thread ids and rollout ids are usu
 
 - `<name>` is `<timestamp>-<thread>` or `<timestamp>-<thread>_<rollout>`. The timestamp takes
   19 characters. The header gives the thread id, with the file name as fallback. Without a suffix
-  the rollout id is the thread id. `discovery.rs` reads up to 2 MiB of the header and skips links.
-- Rollouts on disk decide which threads exist. Moving one leaves shared files alone. The database
-  with the highest number is opened read only with `immutable=1` to avoid creating shared memory
-  for the write-ahead log. Titles still in that log can be missing.
+  the rollout id is the thread id. `discovery.rs` reads up to 2 MiB of the header. It follows a
+  link at `sessions` or `archived_sessions` and skips links below them.
+- Rollouts on disk decide which threads exist. A missing tree is empty. Failure to list its root
+  stops discovery. Unreadable entries below it are skipped.
+- Discovery reads the state database with the highest number using `immutable=1` to avoid creating
+  shared memory for the write-ahead log. Titles still in that log can be missing.
 - For each `threads.id` prefer `name`, then the last valid index entry, then `title` if it differs
   from `first_user_message`, then the title in the rollout.
 
@@ -33,6 +35,45 @@ The home is `$CODEX_HOME` or `~/.codex`. Both thread ids and rollout ids are usu
 
 A writer's exclusive lock on any thread makes its whole session live. `live` tries a shared
 lock, skips `.coordination.lock` and caches roots. It reads headers for new writers as needed.
+
+## Databases and deletion
+
+Moving a session to the trash leaves these databases alone. Codex can still list it. On restore
+the name, pin, section, agent relationships and indexed history are still there.
+
+| Database | Records of a session |
+| --- | --- |
+| `state_5.sqlite` | `threads`, spawn edges, tools, attachments, read receipts, reviews and model ids |
+| `thread_history_1.sqlite` | Turns, items, realtime items and projection offsets, keyed by rollout id |
+| `logs_2.sqlite` | Diagnostic logs tagged with a thread id |
+| `goals_1.sqlite` | Goals and deferred continuations |
+| `queue_1.sqlite` | Queued input and queue revisions |
+| `memories_*.sqlite` | Extracted memories, rollout summaries and jobs |
+| `agent_message_board_1.sqlite` | Channels, posts and subscriptions owned by a main thread |
+| `message_board_guardian_1.sqlite` | Evidence boards for Guardian reviews |
+
+For permanent deletion, `erase.rs` starts one `codex app-server` per batch. `CODEX_HOME` is a
+temporary folder holding one session at a time. Codex can match similar file names, and needs
+all segments to find their history. The private `config.toml` points `sqlite_home` and `log_dir`
+at the original home.
+
+- Without a state database only the pack goes. If Codex is unavailable or `sqlite_home`,
+  `log_dir` or `CODEX_SQLITE_HOME` points elsewhere, only the pack goes and the app reports that
+  records may remain. Expired packs are removed without a report.
+- A different newest state database, unfinished backfill or failed integrity check stops deletion.
+  Before startup the adapter checks an in-memory snapshot from a read-only connection, including
+  committed changes in the write-ahead log. The bundled SQLite skips `CHECK` constraints when
+  it opens a database read only.
+- A writer, a spawned or attached child outside the session, a segment id belonging to another
+  thread in the catalog or a rollout that has returned stops deletion.
+- Codex handles one `thread/delete` per connected subtree. With missing edges, delete readers
+  before the threads they read. Check that the thread rows are gone before dropping the pack.
+  A failure keeps the pack. Codex can already have changed some databases.
+- Codex clears agent boards and keeps their ids in `deleted_boards`. Guardian boards remain
+  when Guardian V3 is disabled, the default in the private home.
+- The original `session_index.jsonl`, prompt history, snapshots, shared memories and desktop
+  settings remain. Codex can keep queue revisions and logs without a thread id. Deleting a memory
+  already used for consolidation can queue a new consolidation.
 
 ## Records
 

@@ -2,6 +2,7 @@
 
 mod detail;
 mod discovery;
+mod erase;
 mod mail;
 mod output;
 mod patch;
@@ -101,6 +102,10 @@ impl Adapter for Codex {
 
     fn footprint(&self, sources: &[&Source]) -> Result<Vec<PathBuf>> {
         discovery::footprint(self, sources)
+    }
+
+    fn traces(&self) -> Result<Traces> {
+        erase::traces(&self.home)
     }
 
     fn resume_command(&self, session: &str) -> Option<String> {

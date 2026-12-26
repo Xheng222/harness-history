@@ -1,4 +1,3 @@
-use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs::File;
@@ -88,17 +87,42 @@ fn thread_id(stem: &str) -> &str {
     suffix.split_once('_').map_or(suffix, |(id, _)| id)
 }
 
-fn rollouts(home: &Path) -> impl Iterator<Item = PathBuf> {
-    ["sessions", "archived_sessions"]
+fn rollouts(home: &Path) -> Result<impl Iterator<Item = PathBuf>> {
+    let mut entries = Vec::new();
+    for name in ["sessions", "archived_sessions"] {
+        entries.extend(hh_core::disk::entries(&home.join(name))?);
+    }
+    Ok(entries
         .into_iter()
-        .flat_map(move |dir| {
-            WalkDir::new(home.join(dir))
-                .follow_root_links(false)
-                .into_iter()
-                .flatten()
-                .filter(|e| e.file_type().is_file() && stem(e.path()).is_some())
-                .map(|e| e.into_path())
-        })
+        .flat_map(|entry| WalkDir::new(entry.path()).follow_root_links(false))
+        .flatten()
+        .filter(|e| e.file_type().is_file() && stem(e.path()).is_some())
+        .map(|e| e.into_path()))
+}
+
+pub(super) fn rollout_ids(home: &Path) -> Result<impl Iterator<Item = (String, String)>> {
+    Ok(rollouts(home)?.filter_map(|path| {
+        let name = stem(&path)?;
+        let id = thread_id(name);
+        let rollout = name.rsplit_once('_').map_or(id, |(_, suffix)| suffix);
+        Some((id.to_owned(), rollout.to_owned()))
+    }))
+}
+
+pub(super) fn history_links(home: &Path) -> Result<Vec<(String, String)>> {
+    let mut owners = HashMap::new();
+    let mut links = Vec::new();
+    for path in rollouts(home)? {
+        let file = inspect(path).ok_or_else(|| hh_core::Error::msg("unreadable Codex rollout"))?;
+        if let Some(base) = file.meta.history_base {
+            links.push((file.meta.id.clone(), base.thread_id));
+        }
+        owners.insert(file.rollout, file.meta.id);
+    }
+    Ok(links
+        .into_iter()
+        .filter_map(|(reader, base)| Some((reader, owners.get(&base)?.clone())))
+        .collect())
 }
 
 fn inspect(path: PathBuf) -> Option<FileInfo> {
@@ -188,10 +212,9 @@ struct State {
     title: Option<String>,
 }
 
-fn state(home: &Path) -> Option<HashMap<String, State>> {
-    let path = fs::read_dir(home)
-        .ok()?
-        .flatten()
+pub(super) fn state_path(home: &Path) -> Result<Option<PathBuf>> {
+    Ok(hh_core::disk::entries(home)?
+        .into_iter()
         .filter_map(|entry| {
             let name = entry.file_name();
             let version = name
@@ -202,8 +225,12 @@ fn state(home: &Path) -> Option<HashMap<String, State>> {
                 .ok()?;
             Some((version, entry.path()))
         })
-        .max()?
-        .1;
+        .max()
+        .map(|(_, path)| path))
+}
+
+fn state(home: &Path) -> Option<HashMap<String, State>> {
+    let path = state_path(home).ok()??;
     // Even a read-only SQLite connection can create a WAL shared-memory file.
     let path = path
         .to_str()?
@@ -259,10 +286,7 @@ fn titles(home: &Path) -> HashMap<String, String> {
     map
 }
 
-fn locked_sessions(
-    home: &Path,
-    mut session: impl FnMut(&str) -> String,
-) -> Result<HashSet<String>> {
+fn locked_threads(home: &Path) -> Result<HashSet<String>> {
     let mut locked = HashSet::new();
     let entries = match fs::read_dir(home.join("thread-writer-locks")) {
         Ok(entries) => entries,
@@ -287,7 +311,7 @@ fn locked_sessions(
         match file.try_lock_shared() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => {
-                locked.insert(session(id));
+                locked.insert(id.to_owned());
             }
             Err(TryLockError::Error(e)) => return Err(e.into()),
         }
@@ -309,35 +333,40 @@ fn root(id: &str, mut parent: impl FnMut(&str) -> Option<String>) -> String {
 
 pub(crate) fn live(adapter: &Codex) -> Result<HashSet<String>> {
     let mut sessions = adapter.sessions.lock().unwrap();
-    let paths = OnceCell::new();
-    locked_sessions(&adapter.home, |id| {
-        if let Some(session) = sessions.get(id) {
-            return session.clone();
-        }
-        // A writer may have started a new agent since discovery. Only read its
-        // ancestry.
-        let paths = paths.get_or_init(|| {
-            rollouts(&adapter.home)
-                .filter_map(|p| Some((thread_id(stem(&p)?).to_owned(), p)))
-                .collect::<HashMap<_, _>>()
-        });
-        let mut resolved = false;
-        let session = root(id, |current| {
-            if let Some(session) = sessions.get(current) {
-                resolved = true;
-                return (session != current).then(|| session.clone());
+    let locked = locked_threads(&adapter.home)?;
+    // A writer may have started a new agent since discovery. Only read its
+    // ancestry.
+    let paths = if locked.iter().any(|id| !sessions.contains_key(id)) {
+        rollouts(&adapter.home)?
+            .filter_map(|p| Some((thread_id(stem(&p)?).to_owned(), p)))
+            .collect::<HashMap<_, _>>()
+    } else {
+        HashMap::new()
+    };
+    Ok(locked
+        .iter()
+        .map(|id| {
+            if let Some(session) = sessions.get(id) {
+                return session.clone();
             }
-            let file = inspect(paths.get(current)?.clone())?;
-            let parent = lineage(&file.meta).0;
-            // The writer acquires its lock before publishing the first line.
-            resolved = file.has_header && parent.is_none();
-            parent.filter(|parent| sessions.contains_key(parent) || paths.contains_key(parent))
-        });
-        if resolved {
-            sessions.insert(id.to_owned(), session.clone());
-        }
-        session
-    })
+            let mut resolved = false;
+            let session = root(id, |current| {
+                if let Some(session) = sessions.get(current) {
+                    resolved = true;
+                    return (session != current).then(|| session.clone());
+                }
+                let file = inspect(paths.get(current)?.clone())?;
+                let parent = lineage(&file.meta).0;
+                // The writer acquires its lock before publishing the first line.
+                resolved = file.has_header && parent.is_none();
+                parent.filter(|parent| sessions.contains_key(parent) || paths.contains_key(parent))
+            });
+            if resolved {
+                sessions.insert(id.to_owned(), session.clone());
+            }
+            session
+        })
+        .collect())
 }
 
 fn assemble(
@@ -396,7 +425,7 @@ fn assemble(
 
 pub(crate) fn discover(adapter: &Codex) -> Result<Vec<Source>> {
     let home = &adapter.home;
-    let paths: Vec<_> = rollouts(home).collect();
+    let paths: Vec<_> = rollouts(home)?.collect();
     let mut groups = HashMap::<String, Vec<FileInfo>>::new();
     let mut owners = HashMap::new();
     for file in paths
@@ -477,9 +506,10 @@ pub(crate) fn discover(adapter: &Codex) -> Result<Vec<Source>> {
         .into_iter()
         .map(|(s, m)| (s, Arc::new(m)))
         .collect();
-    let live = locked_sessions(home, |id| {
-        sessions.get(id).cloned().unwrap_or_else(|| id.to_owned())
-    })?;
+    let live: HashSet<_> = locked_threads(home)?
+        .into_iter()
+        .map(|id| sessions.get(&id).cloned().unwrap_or(id))
+        .collect();
     for source in &mut sources {
         source.live = live.contains(&source.session);
         if let Some(mailbox) = mailboxes.get(&source.session) {
