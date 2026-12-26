@@ -1,0 +1,23 @@
+[package]
+name = "hh-codex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-core.workspace = true
+dirs.workspace = true
+memchr.workspace = true
+rayon.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+walkdir.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
