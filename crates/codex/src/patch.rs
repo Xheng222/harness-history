@@ -1,4 +1,7 @@
-use hh_core::{Change, Delta, FileDiff, Hunk};
+use hh_core::Change;
+use hh_core::Delta;
+use hh_core::FileDiff;
+use hh_core::Hunk;
 use serde_json::Value;
 
 fn hunk(header: &str) -> Hunk {

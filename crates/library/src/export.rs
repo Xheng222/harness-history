@@ -1,8 +1,12 @@
 use std::fmt::Write;
 
-use hh_core::{Author, Body, NoticeKind, Transcript};
+use hh_core::Author;
+use hh_core::Body;
+use hh_core::NoticeKind;
+use hh_core::Transcript;
 
-/// The conversation as Markdown. Tool calls are listed, their output is left out.
+/// The conversation as Markdown. Tool calls are listed, their output is left
+/// out.
 pub fn markdown(title: &str, harness: &str, transcript: &Transcript) -> String {
     let head = &transcript.head;
     let mut out = format!("# {title}\n\n");
@@ -62,7 +66,10 @@ fn timestamp(at: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use hh_core::{Head, Item, Prompt, ToolCall};
+    use hh_core::Head;
+    use hh_core::Item;
+    use hh_core::Prompt;
+    use hh_core::ToolCall;
 
     use super::*;
 

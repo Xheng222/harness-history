@@ -3,7 +3,7 @@ import type { Delta } from "./Delta";
 import type { ToolCount } from "./ToolCount";
 
 /**
- * Items are read as a sequence of messages with the work between them folded away.
- * `to` is exclusive.
+ * Items are read as a sequence of messages with the work between them folded
+ * away. `to` is exclusive.
  */
 export type Section = { "type": "item", index: number, } | { "type": "work", from: number, to: number, tools: Array<ToolCount>, thoughts: number, remarks: number, errors: number, delta: Delta, ms: number | null, } | { "type": "rewound", from: number, to: number, };

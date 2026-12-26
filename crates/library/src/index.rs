@@ -2,17 +2,26 @@
 //!
 //! Everything here can be deleted at any time and is rebuilt from the threads.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Mutex;
 
-use hh_core::{Body, Result, Source, Summary, Transcript};
-use serde::{Deserialize, Serialize};
+use hh_core::Body;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Summary;
+use hh_core::Transcript;
+use serde::Deserialize;
+use serde::Serialize;
 use ts_rs::TS;
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::files::{read_json, write_atomic, write_json};
+use crate::files::read_json;
+use crate::files::write_atomic;
+use crate::files::write_json;
 
 /// Raised when the layout of the cache changes.
 const VERSION: u32 = 2;
@@ -37,8 +46,8 @@ pub struct Index {
     stored: Mutex<Stored>,
 }
 
-/// Names one state of a thread. The same thread can be on several shelves with different
-/// content, and it moves between them without changing.
+/// Names one state of a thread. The same thread can be on several shelves with
+/// different content, and it moves between them without changing.
 pub fn thread_key(harness: &str, source: &Source) -> String {
     let Source {
         id,
@@ -106,7 +115,8 @@ impl Index {
         Ok(())
     }
 
-    /// Forget the threads that no longer exist, with their text, and write the summaries.
+    /// Forget the threads that no longer exist, with their text, and write the
+    /// summaries.
     pub fn save(&self, existing: &HashSet<String>) -> Result<()> {
         let mut stored = self.stored.lock().unwrap();
         let before = stored.threads.len();
@@ -140,11 +150,12 @@ fn text_path(texts: &Path, key: &str) -> PathBuf {
     texts.join(format!("{:016x}", xxh3_64(key.as_bytes())))
 }
 
-/// Searchable text of a thread: all pieces in one buffer, with a table that maps positions
-/// back to items.
+/// Searchable text of a thread: all pieces in one buffer, with a table that
+/// maps positions back to items.
 ///
-/// Layout, little endian: piece count `u32`, then `item: u32, field: u32, end: u32` per
-/// piece, then UTF-8 text. `end` counts from the start of the text.
+/// Layout, all numbers `u32` in little endian: the count of the pieces, then
+/// `item`, `field` and `end` of each piece, then the text in UTF-8. `end`
+/// counts from the start of the text.
 pub struct Text {
     bytes: Vec<u8>,
     pieces: Vec<Piece>,
@@ -260,7 +271,8 @@ impl Text {
 
 #[cfg(test)]
 mod tests {
-    use hh_core::{Item, Prompt};
+    use hh_core::Item;
+    use hh_core::Prompt;
 
     use super::*;
 

@@ -1,12 +1,28 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 
-use hh_core::{
-    Author, Body, Item, LoadOptions, Millis, Notice, NoticeKind, Prompt, Result, Source, Span,
-    ToolCall, ToolKind, ToolStatus, Transcript, Usage,
-};
+use hh_core::Author;
+use hh_core::Body;
+use hh_core::Item;
+use hh_core::LoadOptions;
+use hh_core::Millis;
+use hh_core::Notice;
+use hh_core::NoticeKind;
+use hh_core::Prompt;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Span;
+use hh_core::ToolCall;
+use hh_core::ToolKind;
+use hh_core::ToolStatus;
+use hh_core::Transcript;
+use hh_core::Usage;
 
 use crate::output::Output;
-use crate::records::{self, Event, Origin, Record};
+use crate::records::Event;
+use crate::records::Origin;
+use crate::records::Record;
+use crate::records::{self};
 use crate::rollout::Thread;
 use crate::tools;
 

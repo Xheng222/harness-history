@@ -1,7 +1,7 @@
 //! Claude Code history.
 //!
-//! A session is `projects/<project>/<id>.jsonl` with an optional directory `<id>/` next to
-//! it that holds the sub agent threads and large tool outputs.
+//! A session is `projects/<project>/<id>.jsonl` with an optional directory
+//! `<id>/` next to it that holds the sub agent threads and large tool outputs.
 
 mod detail;
 mod discover;
@@ -11,7 +11,8 @@ mod timeline;
 mod tools;
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 

@@ -1,18 +1,24 @@
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::Weak;
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::channel;
+use std::time::Duration;
+use std::time::Instant;
 
 use hh_core::Result;
-use notify::{RecursiveMode, Watcher};
+use notify::RecursiveMode;
+use notify::Watcher;
 
 use crate::Library;
 
 /// Quiet time after the last change before the catalog is refreshed.
 const SETTLE: Duration = Duration::from_millis(400);
-/// A running session writes all the time, so a refresh is not put off longer than this.
+/// A running session writes all the time, so a refresh is not put off longer
+/// than this.
 const LONGEST: Duration = Duration::from_millis(1500);
 
-/// Refresh the catalog when a harness writes to its history. Runs until the library is gone.
+/// Refresh the catalog when a harness writes to its history. Runs until the
+/// library is gone.
 pub fn watch(library: &Arc<Library>, changed: impl Fn() + Send + 'static) -> Result<()> {
     let (sender, receiver) = channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -29,8 +35,8 @@ pub fn watch(library: &Arc<Library>, changed: impl Fn() + Send + 'static) -> Res
         .name("watch".into())
         .spawn(move || {
             let _watcher = watcher;
-            // A very large session that is being written takes longer to read again, so it is
-            // read less often.
+            // A very large session that is being written takes longer to read again, so it
+            // is read less often.
             let mut took = Duration::ZERO;
             while receiver.recv().is_ok() {
                 let first = Instant::now();

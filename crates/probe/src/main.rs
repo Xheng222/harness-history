@@ -1,11 +1,19 @@
-//! Command line view of one adapter, for checking it against real history and timing it.
+//! Command line view of one adapter, for checking it against real history and
+//! timing it.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
-use hh_core::{Adapter, Block, Body, LoadOptions, Source, Summary};
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::bail;
+use hh_core::Adapter;
+use hh_core::Block;
+use hh_core::Body;
+use hh_core::LoadOptions;
+use hh_core::Source;
+use hh_core::Summary;
 use rayon::prelude::*;
 
 const USAGE: &str = "\

@@ -1,9 +1,17 @@
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::CodeBlockKind;
+use pulldown_cmark::CowStr;
+use pulldown_cmark::Event;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::Tag;
+use pulldown_cmark::TagEnd;
+use pulldown_cmark::html;
 
-use crate::{escape_into, highlight};
+use crate::escape_into;
+use crate::highlight;
 
-/// Render Markdown. Raw HTML is shown as text and images become links, so a transcript
-/// cannot load anything from the network.
+/// Render Markdown. Raw HTML is shown as text and images become links, so a
+/// transcript cannot load anything from the network.
 pub fn markdown(text: &str) -> String {
     render(text, false)
 }
@@ -23,7 +31,8 @@ fn render(text: &str, typed: bool) -> String {
     let mut links = 0;
     let mut end = 0;
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        // The parser drops the backslash of an escape, which starts a new piece of text.
+        // The parser drops the backslash of an escape, which starts a new piece of
+        // text.
         let is_text = matches!(event, Event::Text(_)) && fence.is_none();
         if is_text && range.start > end && keeps_backslash(text, range.start, typed) {
             events.push(Event::Text("\\".into()));
@@ -99,8 +108,8 @@ fn render(text: &str, typed: bool) -> String {
     out
 }
 
-/// Whether the character at `at` was escaped with a backslash that was meant to be read, as
-/// in `C:\work\.git`.
+/// Whether the character at `at` was escaped with a backslash that was meant to
+/// be read, as in `C:\work\.git`.
 fn keeps_backslash(text: &str, at: usize, typed: bool) -> bool {
     let (before, after) = text.split_at(at);
     let Some(before) = before.strip_suffix('\\') else {

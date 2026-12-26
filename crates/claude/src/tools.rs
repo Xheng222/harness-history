@@ -1,9 +1,13 @@
 //! What a tool call was about, from its name and input.
 
+use hh_core::Delta;
+use hh_core::Hunk;
+use hh_core::ToolCall;
+use hh_core::ToolKind;
 use hh_core::text::one_line;
-use hh_core::{Delta, Hunk, ToolCall, ToolKind};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::Map;
+use serde_json::Value;
 
 const TITLE: usize = 200;
 
@@ -129,7 +133,8 @@ fn first_question(input: &Input) -> Option<String> {
     ))
 }
 
-/// Lines a file tool intends to change, for a call that succeeds without a recorded patch.
+/// Lines a file tool intends to change, for a call that succeeds without a
+/// recorded patch.
 fn planned_delta(name: &str, input: &Input) -> Option<Delta> {
     let lines = |name| field(input, name).map_or(0, |text| text.lines().count() as u32);
     match name {

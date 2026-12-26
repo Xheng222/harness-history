@@ -1,22 +1,27 @@
 //! Parallel reading of append-only JSONL files.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
+use std::io::Seek;
+use std::io::SeekFrom;
 use std::path::Path;
 
 use rayon::prelude::*;
 use serde::de::DeserializeOwned;
 
+use crate::Context;
+use crate::Result;
 use crate::model::Span;
-use crate::{Context, Result};
 
 /// Memory held while scanning, unless a single line is longer.
 const CHUNK: usize = 32 << 20;
 
-/// Run `parse` on every line, in parallel, and return the results in file order.
+/// Run `parse` on every line, in parallel, and return the results in file
+/// order.
 ///
-/// The file is read in chunks, so memory stays bounded however large the thread is. A last
-/// line without a line break is passed on as well; it is either complete or fails to parse.
+/// The file is read in chunks, so memory stays bounded however large the thread
+/// is. A last line without a line break is passed on as well; it is either
+/// complete or fails to parse.
 pub fn scan<T, F>(path: &Path, parse: F) -> Result<Vec<T>>
 where
     T: Send,

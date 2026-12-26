@@ -1,22 +1,32 @@
 //! Files on their way between a harness and the vault.
 //!
-//! They pass through a folder inside the harness home, so that every step is a rename on one
-//! disk. A session is either in its harness or out of it, and a move that was interrupted can
-//! be undone at the next start.
+//! They pass through a folder inside the harness home, so that every step is a
+//! rename on one disk. A session is either in its harness or out of it, and a
+//! move that was interrupted can be undone at the next start.
 
-use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::fs::{self};
+use std::io::ErrorKind;
+use std::io::Read;
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use anyhow::ensure;
-use hh_core::disk::{move_new, open_alone};
-use hh_core::{Adapter, Context, Error, Result, Source};
+use hh_core::Adapter;
+use hh_core::Context;
+use hh_core::Error;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::disk::move_new;
+use hh_core::disk::open_alone;
 use rayon::prelude::*;
 use walkdir::WalkDir;
 
 use crate::Refusal;
-use crate::pack::{Pack, PackedFile, session_files};
+use crate::pack::Pack;
+use crate::pack::PackedFile;
+use crate::pack::session_files;
 
 const FOLDER: &str = ".harness-history";
 const LEAVING: &str = "leaving";
@@ -25,14 +35,16 @@ const FILES: &str = "home";
 /// Marks originals that are no longer needed.
 const DONE: &str = "done";
 
-/// The original files of a session, taken out of the harness but not deleted yet.
+/// The original files of a session, taken out of the harness but not deleted
+/// yet.
 pub struct Leaving<'a> {
     home: &'a Path,
     folder: PathBuf,
 }
 
 impl<'a> Leaving<'a> {
-    /// `place` names the pack that will hold the files. All of them are taken, or none.
+    /// `place` names the pack that will hold the files. All of them are taken,
+    /// or none.
     pub fn take(home: &'a Path, place: &Path, files: &[PackedFile]) -> Result<Self> {
         let folder = Path::new(FOLDER).join(LEAVING).join(place);
         refuse_links(home, &folder.join(FILES))?;
@@ -59,8 +71,9 @@ impl<'a> Leaving<'a> {
         }
     }
 
-    /// Make sure that the files are what was packed and stay so as long as the result is
-    /// kept. A program that has one of them open could still write to it.
+    /// Make sure that the files are what was packed and stay so as long as the
+    /// result is kept. A program that has one of them open could still write to
+    /// it.
     pub fn hold(&self, files: &[PackedFile]) -> Result<Vec<File>> {
         let hold = |file: &PackedFile| {
             let path = file.relative();
@@ -83,20 +96,21 @@ impl<'a> Leaving<'a> {
         }
     }
 
-    /// Delete the files, which are in the vault now. What cannot be deleted at the moment is
-    /// deleted at the next start.
+    /// Delete the files, which are in the vault now. What cannot be deleted at
+    /// the moment is deleted at the next start.
     pub fn discard(self) {
         let _ = File::create(self.folder.join(DONE));
         clear(self.home, &self.folder);
     }
 }
 
-/// Put the files of a pack into the harness. `present` are threads of the session that are
-/// there already.
+/// Put the files of a pack into the harness. `present` are threads of the
+/// session that are there already.
 ///
-/// Nothing is placed when a file would meet another one with different content. Files with the
-/// same content are accepted, so that a restore that was interrupted can be repeated. The main
-/// thread comes last, because the harness ignores the other files without it.
+/// Nothing is placed when a file would meet another one with different content.
+/// Files with the same content are accepted, so that a restore that was
+/// interrupted can be repeated. The main thread comes last, because the harness
+/// ignores the other files without it.
 pub fn arrive(pack: &Pack, adapter: &dyn Adapter, place: &Path, present: &[&Source]) -> Result<()> {
     let home = adapter.home();
     let folder = Path::new(FOLDER).join(ARRIVING).join(place);
@@ -151,7 +165,8 @@ fn place_files(pack: &Pack, adapter: &dyn Adapter, from: &Path, present: &[&Sour
     last.try_for_each(|path| put(&from.join(path), &home.join(path)))
 }
 
-/// Finish or undo what an earlier run left behind. `find` looks up the pack for a place.
+/// Finish or undo what an earlier run left behind. `find` looks up the pack for
+/// a place.
 pub fn recover(home: &Path, find: impl Fn(&Path) -> Option<Pack>) -> Result<()> {
     let transit = Path::new(FOLDER);
     for folder in [LEAVING, ARRIVING] {
@@ -188,7 +203,8 @@ pub fn recover(home: &Path, find: impl Fn(&Path) -> Option<Pack>) -> Result<()> 
     result
 }
 
-/// Move everything in a transit folder back. A folder is removed only when it is empty.
+/// Move everything in a transit folder back. A folder is removed only when it
+/// is empty.
 fn put_back(home: &Path, folder: &Path) -> Result<()> {
     let files = folder.join(FILES);
     let mut result = Ok(());
@@ -210,7 +226,8 @@ fn put_back(home: &Path, folder: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Move a file to its place. One that is there already with the same content is left.
+/// Move a file to its place. One that is there already with the same content is
+/// left.
 fn put(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to.parent().context("no folder")?)?;
     match move_new(from, to) {
@@ -239,8 +256,8 @@ fn is_same(a: &Path, b: &Path) -> Result<bool> {
     }
 }
 
-/// Files behind a link are somewhere else, where they may belong to something else too. The
-/// path itself is not looked at.
+/// Files behind a link are somewhere else, where they may belong to something
+/// else too. The path itself is not looked at.
 pub fn refuse_links(home: &Path, path: &Path) -> Result<()> {
     let folders = path.ancestors().skip(1).map(|folder| home.join(folder));
     for folder in folders.take_while(|folder| folder != home) {
@@ -253,8 +270,8 @@ pub fn refuse_links(home: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove folders that files were taken from, as far as they are empty now. The folders
-/// directly in the home belong to the harness.
+/// Remove folders that files were taken from, as far as they are empty now. The
+/// folders directly in the home belong to the harness.
 pub fn remove_empty_folders<'a>(home: &Path, files: impl Iterator<Item = &'a PackedFile>) {
     let mut folders: Vec<PathBuf> = files
         .flat_map(|file| {
@@ -271,8 +288,9 @@ pub fn remove_empty_folders<'a>(home: &Path, files: impl Iterator<Item = &'a Pac
     }
 }
 
-/// Remove a transit folder and those above it when nothing else is in them. The mark goes
-/// last, so that a file that cannot be deleted now is still known to be of no use.
+/// Remove a transit folder and those above it when nothing else is in them. The
+/// mark goes last, so that a file that cannot be deleted now is still known to
+/// be of no use.
 fn clear(home: &Path, folder: &Path) {
     let files = folder.join(FILES);
     if !files.exists() || fs::remove_dir_all(files).is_ok() {

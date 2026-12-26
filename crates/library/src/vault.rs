@@ -1,22 +1,33 @@
 //! The shelves for sessions that were taken out of their harness.
 
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::fs::{self};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::ensure;
-use hh_core::disk::{entries, move_new};
-use hh_core::{Adapter, Context, Result, Source};
+use hh_core::Adapter;
+use hh_core::Context;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::disk::entries;
+use hh_core::disk::move_new;
 use rayon::iter::Either;
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use ts_rs::TS;
 
 use crate::Refusal;
-use crate::files::{DRAFT, Draft};
-use crate::pack::{self, Pack, Thread};
-use crate::transit::{self, Leaving};
+use crate::files::DRAFT;
+use crate::files::Draft;
+use crate::pack::Pack;
+use crate::pack::Thread;
+use crate::pack::{self};
+use crate::transit::Leaving;
+use crate::transit::{self};
 
 const EXTENSION: &str = ".tar.zst";
 
@@ -76,7 +87,8 @@ impl Vault {
         adapters.iter().filter_map(recover).collect()
     }
 
-    /// Keep other instances of the app from moving sessions while the result is kept.
+    /// Keep other instances of the app from moving sessions while the result is
+    /// kept.
     pub fn lock(&self) -> Result<File> {
         fs::create_dir_all(&self.folder)?;
         let mut options = File::options();
@@ -117,9 +129,9 @@ impl Vault {
 
     /// Move a session out of its harness.
     ///
-    /// The originals are deleted only when the pack is complete on the shelf, and only if
-    /// they are what was packed. Until then every failure puts them back. The pack is tried
-    /// out in `scratch`.
+    /// The originals are deleted only when the pack is complete on the shelf,
+    /// and only if they are what was packed. Until then every failure puts them
+    /// back. The pack is tried out in `scratch`.
     pub fn store(
         &self,
         adapter: &dyn Adapter,
@@ -158,8 +170,8 @@ impl Vault {
         Ok(())
     }
 
-    /// Put a session back into its harness and remove the pack. `present` are threads of it
-    /// that are there already.
+    /// Put a session back into its harness and remove the pack. `present` are
+    /// threads of it that are there already.
     pub fn restore(&self, pack: &Pack, adapter: &dyn Adapter, present: &[&Source]) -> Result<()> {
         let place = pack.path.strip_prefix(&self.folder)?;
         transit::arrive(pack, adapter, place, present)?;
@@ -179,7 +191,8 @@ impl Vault {
         Ok(move_new(&pack.path, &target)?)
     }
 
-    /// Copy a backup next to the archive. It has to be checked before it is admitted.
+    /// Copy a backup next to the archive. It has to be checked before it is
+    /// admitted.
     pub fn receive(&self, path: &Path) -> Result<(Draft, Pack)> {
         let draft = pack::copy_to_draft(path, &self.shelf(Shelf::Archive))?;
         let pack = Pack::read(draft.path().to_owned(), Shelf::Archive)?;
@@ -194,8 +207,8 @@ impl Vault {
     }
 }
 
-/// The name of a pack tells which session it is, so that no two packs on a shelf can be the
-/// same one.
+/// The name of a pack tells which session it is, so that no two packs on a
+/// shelf can be the same one.
 fn read_named(path: &Path, shelf: Shelf) -> Result<Pack> {
     let pack = Pack::read(path.to_owned(), shelf)?;
     let expected = pack_name(&pack.manifest.harness, &pack.manifest.session);

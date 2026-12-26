@@ -1,17 +1,32 @@
 //! A session on its way through the shelves, on an invented Claude Code home.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use std::time::SystemTime;
 
 use hh_claude::Claude;
+use hh_core::Adapter;
+use hh_core::BlobRef;
+use hh_core::Block;
+use hh_core::HarnessInfo;
+use hh_core::Item;
+use hh_core::LoadOptions;
+use hh_core::Source;
+use hh_core::Transcript;
 use hh_core::blob::Blob;
-use hh_core::{Adapter, BlobRef, Block, HarnessInfo, Item, LoadOptions, Source, Transcript};
-use hh_library::{Library, Outcome, Refusal, Session, Shelf};
+use hh_library::Library;
+use hh_library::Outcome;
+use hh_library::Refusal;
+use hh_library::Session;
+use hh_library::Shelf;
 use tempfile::TempDir;
 
 const SESSION: &str = "11111111-2222-3333-4444-555555555555";
@@ -370,8 +385,8 @@ fn an_interrupted_move_is_undone_or_finished_at_the_next_start() {
     assert_eq!(outcome[0].error, None);
     assert_eq!(fixture.home(), before);
 
-    // Unless the pack is another version of the session, even one with the same size and time,
-    // or is damaged.
+    // Unless the pack is another version of the session, even one with the same
+    // size and time, or is damaged.
     let path = fixture.main_path();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     library.import(&walk(backups.path())).unwrap();
@@ -468,7 +483,8 @@ fn a_file_in_use_keeps_the_whole_session_in_place() {
         use std::os::windows::fs::OpenOptionsExt;
         let agent = format!("home/projects/F--work-atlas/{SESSION}/subagents/agent-a1.jsonl");
         let path = fixture.folder.path().join(agent);
-        // One that others may only read, and one that could be moved while it is written.
+        // One that others may only read, and one that could be moved while it is
+        // written.
         for share in [1, 7] {
             let file = fs::File::options()
                 .append(true)
@@ -666,8 +682,8 @@ fn a_session_in_use_stays_in_place() {
     assert!(fixture.session().live);
 }
 
-/// Claude Code with changes: the other session can be a fork that still reads the main one,
-/// and every session can become live.
+/// Claude Code with changes: the other session can be a fork that still reads
+/// the main one, and every session can become live.
 struct Hooked {
     claude: Claude,
     forks: bool,

@@ -1,11 +1,22 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Read;
+use std::io::Seek;
+use std::io::SeekFrom;
+use std::io::{self};
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::RwLock;
 
-use hh_core::{Context, Result, Source, Span, jsonl};
+use hh_core::Context;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Span;
+use hh_core::jsonl;
 use rayon::prelude::*;
 
 #[derive(Default)]
@@ -45,7 +56,8 @@ pub(crate) fn header(path: &Path) -> Result<Vec<u8>> {
     Ok(line)
 }
 
-// Reverts start a new file for the same thread. Give each its own range of logical offsets.
+// Reverts start a new file for the same thread. Give each its own range of
+// logical offsets.
 pub(crate) const SEGMENT: u64 = 1 << 48;
 
 impl Thread {

@@ -1,10 +1,13 @@
-//! Lines of a thread file. Only fields that end up in a transcript are named; the rest is
-//! skipped without allocation.
+//! Lines of a thread file. Only fields that end up in a transcript are named;
+//! the rest is skipped without allocation.
 
 use std::borrow::Cow;
 
-use hh_core::blob::{Blob, pixel_size};
-use hh_core::{BlobRef, Result, Span};
+use hh_core::BlobRef;
+use hh_core::Result;
+use hh_core::Span;
+use hh_core::blob::Blob;
+use hh_core::blob::pixel_size;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -222,7 +225,8 @@ pub fn text(content: &RawValue) -> String {
     out
 }
 
-/// Images of a message in document order, each with the call whose result contains it.
+/// Images of a message in document order, each with the call whose result
+/// contains it.
 fn images(content: &RawValue) -> Vec<(Option<&str>, ImageSource<'_>)> {
     let mut found = Vec::new();
     for part in parts(content) {

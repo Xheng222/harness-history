@@ -12,8 +12,8 @@ export type Session = {
  */
 key: string, harness: string, id: string, shelf: Shelf, 
 /**
- * Kept by this app and can be restored. False on the archive shelf for sessions that
- * the harness archived itself.
+ * Kept by this app and can be restored. False on the archive shelf for
+ * sessions that the harness archived itself.
  */
 packed: boolean, title: string, preview: string, 
 /**

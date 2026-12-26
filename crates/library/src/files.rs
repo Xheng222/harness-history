@@ -1,13 +1,19 @@
 //! Small file helpers shared by the modules.
 
-use std::fs::{self, File};
+use std::fs::File;
+use std::fs::{self};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
+use hh_core::Context;
+use hh_core::Millis;
+use hh_core::Result;
 use hh_core::disk::move_new;
-use hh_core::{Context, Millis, Result};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 

@@ -1,12 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs::{self, DirEntry, File};
-use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::fs::DirEntry;
+use std::fs::File;
+use std::fs::{self};
+use std::io::BufRead;
+use std::io::BufReader;
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
 use anyhow::ensure;
-use hh_core::{Agent, Result, Source, disk, process};
+use hh_core::Agent;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::disk;
+use hh_core::process;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -56,8 +65,8 @@ pub fn sources(home: &Path) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-/// A thread file directly in a project directory: a main thread, or a sub agent in the
-/// layout of Claude Code 2.0.
+/// A thread file directly in a project directory: a main thread, or a sub agent
+/// in the layout of Claude Code 2.0.
 fn thread(entry: &DirEntry) -> Option<Source> {
     let path = entry.path();
     if path.extension() != Some(OsStr::new("jsonl")) {
@@ -118,8 +127,8 @@ pub fn agent_id(session: &str, agent: &str) -> String {
     format!("{session}/agent-{agent}")
 }
 
-/// Sub agents of a thread by the tool call that started them. Needed while a call has no
-/// result yet that would name its agent.
+/// Sub agents of a thread by the tool call that started them. Needed while a
+/// call has no result yet that would name its agent.
 pub fn agents_by_call(main: &Source) -> HashMap<String, String> {
     let dir = main.path.with_extension("").join("subagents");
     let files = WalkDir::new(dir).into_iter().flatten();
@@ -175,8 +184,8 @@ fn is_todo_of(name: &str, session: &str) -> bool {
     owner.is_some_and(|agent| agent.is_empty() || agent.starts_with("-agent-"))
 }
 
-/// Sessions opened by a running Claude Code process. Each process keeps `sessions/<pid>.json`
-/// and may leave it behind when it is killed.
+/// Sessions opened by a running Claude Code process. Each process keeps
+/// `sessions/<pid>.json` and may leave it behind when it is killed.
 pub fn live_sessions(home: &Path) -> Result<HashSet<String>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]

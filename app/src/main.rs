@@ -11,11 +11,15 @@ use hh_claude::Claude;
 use hh_codex::Codex;
 use hh_core::Adapter;
 use hh_library::Library;
-use tauri::http::{Response, StatusCode, header};
-use tauri::{Emitter, Manager, UriSchemeResponder};
+use tauri::Emitter;
+use tauri::Manager;
+use tauri::UriSchemeResponder;
+use tauri::http::Response;
+use tauri::http::StatusCode;
+use tauri::http::header;
 
-/// Overrides where the app keeps its own data, for trying it out without touching the real
-/// archive.
+/// Overrides where the app keeps its own data, for trying it out without
+/// touching the real archive.
 const DATA_DIR: &str = "HARNESS_HISTORY_DATA";
 
 fn main() {

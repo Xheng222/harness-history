@@ -1,28 +1,39 @@
 //! What the page can ask for. Every command runs off the main thread.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use hh_library::{
-    BlockView, Field, Found, FoundItem, Library, Outcome, Shelf, Snapshot, ThreadView,
-};
+use hh_library::BlockView;
+use hh_library::Field;
+use hh_library::Found;
+use hh_library::FoundItem;
+use hh_library::Library;
+use hh_library::Outcome;
+use hh_library::Shelf;
+use hh_library::Snapshot;
+use hh_library::ThreadView;
+use tauri::AppHandle;
+use tauri::State;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 type Shared<'a> = State<'a, Arc<Library>>;
 type Reply<T> = Result<T, String>;
 
-/// The page waits for an answer in every case, even when a parser fails on a strange file.
+/// The page waits for an answer in every case, even when a parser fails on a
+/// strange file.
 fn reply<T>(work: impl FnOnce() -> anyhow::Result<T>) -> Reply<T> {
     catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("internal error")))
         .map_err(|error| format!("{error:#}"))
 }
 
-/// Read the disk and return the whole list. Unchanged threads come from the index.
+/// Read the disk and return the whole list. Unchanged threads come from the
+/// index.
 #[tauri::command(async)]
 pub fn refresh(library: Shared) -> Reply<Snapshot> {
     reply(|| library.refresh().map(|_| library.snapshot()))
@@ -144,8 +155,8 @@ pub fn reveal(app: AppHandle, path: &str) -> Reply<()> {
         .map_err(|error| error.to_string())
 }
 
-/// Open a link of a message in the browser. Links to files are shown in the file manager and
-/// never started.
+/// Open a link of a message in the browser. Links to files are shown in the
+/// file manager and never started.
 #[tauri::command(async)]
 pub fn open_link(app: AppHandle, url: &str) -> Reply<()> {
     if ["https://", "http://", "mailto:"]

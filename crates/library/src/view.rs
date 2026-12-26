@@ -108,8 +108,8 @@ pub enum BodyView {
     },
 }
 
-/// Items are read as a sequence of messages with the work between them folded away.
-/// `to` is exclusive.
+/// Items are read as a sequence of messages with the work between them folded
+/// away. `to` is exclusive.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]

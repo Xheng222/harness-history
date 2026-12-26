@@ -1,11 +1,13 @@
 //! File operations that the standard library does not have.
 
-use std::fs::{self, DirEntry, File};
+use std::fs::DirEntry;
+use std::fs::File;
+use std::fs::{self};
 use std::io;
 use std::path::Path;
 
-/// What is in a folder. One that does not exist is empty, but one that cannot be read is an
-/// error: what is in it may matter.
+/// What is in a folder. One that does not exist is empty, but one that cannot
+/// be read is an error: what is in it may matter.
 pub fn entries(folder: &Path) -> io::Result<Vec<DirEntry>> {
     match fs::read_dir(folder) {
         Ok(entries) => entries.collect(),
@@ -14,12 +16,14 @@ pub fn entries(folder: &Path) -> io::Result<Vec<DirEntry>> {
     }
 }
 
-/// Rename a file, but fail when the new name is taken. The new name is on disk when this
-/// returns.
+/// Rename a file, but fail when the new name is taken. The new name is on disk
+/// when this returns.
 #[cfg(windows)]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+
+    use windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 
     /// Paths of any length have to be absolute and carry a prefix.
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
@@ -50,8 +54,8 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Rename a file, but fail when the new name is taken. The new name is on disk when this
-/// returns.
+/// Rename a file, but fail when the new name is taken. The new name is on disk
+/// when this returns.
 #[cfg(unix)]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to)?;
@@ -62,7 +66,8 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// Open a file that nobody else has open, and keep it that way. Only Windows can tell.
+/// Open a file that nobody else has open, and keep it that way. Only Windows
+/// can tell.
 pub fn open_alone(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.read(true);

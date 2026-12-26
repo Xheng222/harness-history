@@ -1,11 +1,24 @@
-use hh_core::text::{millis, one_line};
-use hh_core::{Author, Body, Head, Millis, Notice, NoticeKind, Prompt, Span, ToolCall, Usage};
+use hh_core::Author;
+use hh_core::Body;
+use hh_core::Head;
+use hh_core::Millis;
+use hh_core::Notice;
+use hh_core::NoticeKind;
+use hh_core::Prompt;
+use hh_core::Span;
+use hh_core::ToolCall;
+use hh_core::Usage;
+use hh_core::text::millis;
+use hh_core::text::one_line;
 use serde::Deserialize;
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::detail;
-use crate::output::{self, Output};
-use crate::tools::{self, string};
+use crate::output::Output;
+use crate::output::{self};
+use crate::tools::string;
+use crate::tools::{self};
 
 pub(crate) struct Record {
     pub at: Option<Millis>,

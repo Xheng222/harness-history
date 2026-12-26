@@ -59,7 +59,8 @@ pub fn diff(diff: &FileDiff) -> String {
     out
 }
 
-/// The changed middle of each line in a block where every removed line has a counterpart.
+/// The changed middle of each line in a block where every removed line has a
+/// counterpart.
 fn marks(lines: &[String]) -> Vec<Option<Range<usize>>> {
     let mut marks = vec![None; lines.len()];
     let run = |start: usize, sign: char| {
@@ -85,7 +86,8 @@ fn marks(lines: &[String]) -> Vec<Option<Range<usize>>> {
     marks
 }
 
-/// Differing middle of two similar lines, or nothing when they have little in common.
+/// Differing middle of two similar lines, or nothing when they have little in
+/// common.
 fn changed(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
     let same = |(a, b): &(char, char)| a == b;
     let prefix: usize = old
@@ -108,7 +110,8 @@ fn changed(old: &str, new: &str) -> Option<(Range<usize>, Range<usize>)> {
 
 #[cfg(test)]
 mod tests {
-    use hh_core::{Change, Hunk};
+    use hh_core::Change;
+    use hh_core::Hunk;
 
     use super::*;
 

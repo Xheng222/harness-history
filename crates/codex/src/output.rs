@@ -3,7 +3,9 @@ use hh_core::text::SEARCH_LIMIT;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::tools::{append, first, status};
+use crate::tools::append;
+use crate::tools::first;
+use crate::tools::status;
 
 #[derive(Default)]
 pub(crate) struct Output {
@@ -46,7 +48,8 @@ pub(crate) fn result(v: &Value, search: bool) -> Output {
     output
 }
 
-// Code-mode output can include several base64 images alongside short text parts.
+// Code-mode output can include several base64 images alongside short text
+// parts.
 pub(crate) fn code_output(raw: &str, search: bool) -> Option<Output> {
     #[derive(Deserialize)]
     struct Part<'a> {

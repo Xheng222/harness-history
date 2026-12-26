@@ -1,14 +1,26 @@
-use hh_core::blob::{Blob, pixel_size};
-use hh_core::{
-    BlobRef, Block, Body, Context, Item, NoticeKind, Result, Role, Source, Span, ToolKind,
-    ToolStatus,
-};
+use hh_core::BlobRef;
+use hh_core::Block;
+use hh_core::Body;
+use hh_core::Context;
+use hh_core::Item;
+use hh_core::NoticeKind;
+use hh_core::Result;
+use hh_core::Role;
+use hh_core::Source;
+use hh_core::Span;
+use hh_core::ToolKind;
+use hh_core::ToolStatus;
+use hh_core::blob::Blob;
+use hh_core::blob::pixel_size;
 use serde::Deserialize;
-use serde_json::{Value, value::RawValue};
+use serde_json::Value;
+use serde_json::value::RawValue;
 
+use crate::patch;
+use crate::records;
 use crate::rollout::Thread;
+use crate::tools;
 use crate::tools::string;
-use crate::{patch, records, tools};
 
 fn image_data(v: &Value) -> Vec<(&str, &str)> {
     let mut data = Vec::new();

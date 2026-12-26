@@ -2,7 +2,8 @@
 
 use std::fmt::Write;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Component;
+use std::path::Path;
 
 use hh_core::blob::Blob;
 use hh_core::*;
@@ -11,8 +12,17 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use crate::prompt;
-use crate::record::{Line, Part, QueuedCommand, decode_image, image_refs, parts, text};
-use crate::tools::{BashEdit, Input, ToolOutcome, field};
+use crate::record::Line;
+use crate::record::Part;
+use crate::record::QueuedCommand;
+use crate::record::decode_image;
+use crate::record::image_refs;
+use crate::record::parts;
+use crate::record::text;
+use crate::tools::BashEdit;
+use crate::tools::Input;
+use crate::tools::ToolOutcome;
+use crate::tools::field;
 
 pub fn blocks(home: &Path, source: &Source, item: &Item) -> Result<Vec<Block>> {
     let lines = jsonl::read_spans(&source.path, &item.spans)?;
@@ -165,8 +175,8 @@ fn tool(home: &Path, source: &Source, call: &ToolCall, lines: &[(Span, Line)]) -
     blocks
 }
 
-/// Output that was too long for the thread: the file it was saved to, or the part of it
-/// that was recorded when that file is gone.
+/// Output that was too long for the thread: the file it was saved to, or the
+/// part of it that was recorded when that file is gone.
 fn saved_output(home: &Path, source: &Source, structured: Option<&RawValue>) -> Option<Block> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -180,8 +190,9 @@ fn saved_output(home: &Path, source: &Source, structured: Option<&RawValue>) -> 
     Some(file.unwrap_or_else(|| output_text(&saved.stdout)))
 }
 
-/// Find a file in the directory of the session. The recorded path is absolute and may come
-/// from another home or operating system, so only its part inside that directory counts.
+/// Find a file in the directory of the session. The recorded path is absolute
+/// and may come from another home or operating system, so only its part inside
+/// that directory counts.
 fn session_file(home: &Path, source: &Source, recorded: &str) -> Option<Block> {
     let projects = home.join("projects");
     let project = source.path.strip_prefix(&projects).ok()?.iter().next()?;

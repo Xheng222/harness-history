@@ -1,11 +1,15 @@
-use std::collections::{BTreeSet, HashSet};
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::collections::HashSet;
+use std::fs::File;
+use std::fs::{self};
+use std::path::Path;
+use std::path::PathBuf;
 
 use hh_codex::Codex;
 use hh_core::*;
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use tempfile::TempDir;
 use walkdir::WalkDir;
 
@@ -326,8 +330,12 @@ fn read_only_side_files_survive_removal_restore_and_writer_locks() {
     );
     let state = a.home().join("state_5.sqlite");
     let db = Connection::open(&state).unwrap();
-    db.execute_batch("CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, title TEXT, rollout_path TEXT);
-        INSERT INTO threads VALUES('alpha','Queue inspection','Default title','rollout-alpha.jsonl');").unwrap();
+    db.execute_batch(
+        "CREATE TABLE threads(id TEXT PRIMARY KEY, name TEXT, title TEXT, rollout_path TEXT);
+        INSERT INTO threads VALUES('alpha','Queue inspection','Default \
+         title','rollout-alpha.jsonl');",
+    )
+    .unwrap();
     drop(db);
     let before = fs::read(&state).unwrap();
     fs::create_dir(a.home().join("thread-writer-locks")).unwrap();

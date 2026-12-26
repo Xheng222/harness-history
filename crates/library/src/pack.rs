@@ -1,26 +1,44 @@
 //! A session in one `.tar.zst` file that ordinary tools can open.
 //!
-//! `manifest.json` comes first, then the files of the session under `home/`, laid out as in
-//! the home directory of the harness. A pack is complete on its own: it can be copied away
-//! as a backup and imported on another machine.
+//! `manifest.json` comes first, then the files of the session under `home/`,
+//! laid out as in the home directory of the harness. A pack is complete on its
+//! own: it can be copied away as a backup and imported on another machine.
 //!
-//! Packs can come from elsewhere. One is accepted only when it holds exactly the files its
-//! manifest names, and when the adapter agrees that they belong to the session.
+//! Packs can come from elsewhere. One is accepted only when it holds exactly
+//! the files its manifest names, and when the adapter agrees that they belong
+//! to the session.
 
-use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fs::File;
+use std::fs::{self};
+use std::io::BufReader;
+use std::io::BufWriter;
+use std::io::Read;
+use std::io::Write;
+use std::io::{self};
+use std::path::Component;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use anyhow::ensure;
-use hh_core::{Adapter, Context, Millis, Result, Source, Summary};
-use serde::{Deserialize, Serialize};
+use hh_core::Adapter;
+use hh_core::Context;
+use hh_core::Millis;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Summary;
+use serde::Deserialize;
+use serde::Serialize;
 use walkdir::WalkDir;
 use xxhash_rust::xxh3::Xxh3Default;
 
-use crate::files::{Draft, millis};
+use crate::files::Draft;
+use crate::files::millis;
 use crate::vault::Shelf;
 
 const FORMAT: u32 = 1;
@@ -28,7 +46,8 @@ const MANIFEST: &str = "manifest.json";
 const HOME: &str = "home";
 /// Enough for history, which repeats itself a lot. Higher levels gain little.
 const LEVEL: i32 = 6;
-/// Matches are searched 128 MB back, so that contexts repeated across a session collapse.
+/// Matches are searched 128 MB back, so that contexts repeated across a session
+/// collapse.
 const WINDOW_LOG: u32 = 27;
 /// Below this size threads and a large window cost more than they gain.
 const LARGE: u64 = 4 << 20;
@@ -100,8 +119,9 @@ impl Pack {
         })
     }
 
-    /// Extract the files into a new folder that mirrors the home, and read them through the
-    /// adapter there. Nothing is left behind when the pack is not in order.
+    /// Extract the files into a new folder that mirrors the home, and read them
+    /// through the adapter there. Nothing is left behind when the pack is not
+    /// in order.
     pub fn unpack(&self, adapter: &dyn Adapter, folder: &Path) -> Result<Arc<dyn Adapter>> {
         let unpacked = adapter.at(folder);
         let result = self
@@ -146,7 +166,8 @@ impl Pack {
         read_files(&self.path, &self.manifest, drain)
     }
 
-    /// Whether the pack is in order and has every file in a folder that mirrors the home.
+    /// Whether the pack is in order and has every file in a folder that mirrors
+    /// the home.
     pub fn holds(&self, folder: &Path) -> Result<bool> {
         let files = self.manifest.files.iter().map(PackedFile::relative);
         let packed: HashMap<PathBuf, u64> = files.zip(self.verify()?).collect();
@@ -185,8 +206,8 @@ impl PackedFile {
     }
 }
 
-/// Write the pack of a session, and unpack it into `scratch` to see that it can be restored.
-/// It has no name yet.
+/// Write the pack of a session, and unpack it into `scratch` to see that it can
+/// be restored. It has no name yet.
 pub fn write(
     adapter: &dyn Adapter,
     session: &str,
@@ -224,7 +245,8 @@ pub fn copy_to_draft(pack: &Path, folder: &Path) -> Result<Draft> {
     Ok(draft)
 }
 
-/// The files of a session, the one of the main thread first. Links are left out.
+/// The files of a session, the one of the main thread first. Links are left
+/// out.
 pub fn session_files(adapter: &dyn Adapter, sources: &[&Source]) -> Result<Vec<PackedFile>> {
     let home = adapter.home();
     let main = sources.iter().find(|source| source.parent.is_none());
@@ -257,7 +279,8 @@ pub fn session_files(adapter: &dyn Adapter, sources: &[&Source]) -> Result<Vec<P
     Ok(files)
 }
 
-/// Returns a hash per file, in order. A file that grows meanwhile is packed as it was.
+/// Returns a hash per file, in order. A file that grows meanwhile is packed as
+/// it was.
 fn write_tar(home: &Path, manifest: &Manifest, target: File) -> Result<Vec<u64>> {
     let mut encoder = zstd::Encoder::new(BufWriter::new(target), LEVEL)?;
     encoder.include_checksum(true)?;
@@ -315,8 +338,9 @@ fn append(
     Ok(archive.append_data(&mut header, path, content)?)
 }
 
-/// Read a pack to its very end, which checks the zstd checksum, and hand out its files. They
-/// must be exactly those of the manifest. Returns a hash per file.
+/// Read a pack to its very end, which checks the zstd checksum, and hand out
+/// its files. They must be exactly those of the manifest. Returns a hash per
+/// file.
 fn read_files(
     path: &Path,
     manifest: &Manifest,

@@ -1,4 +1,5 @@
-//! The recipient's copy can be encrypted while the sender's tool arguments are readable.
+//! The recipient's copy can be encrypted while the sender's tool arguments are
+//! readable.
 
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -8,7 +9,9 @@ use hh_core::Result;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::rollout::{self, Segment, Thread};
+use crate::rollout::Segment;
+use crate::rollout::Thread;
+use crate::rollout::{self};
 use crate::tools::string;
 
 #[derive(Hash, PartialEq, Eq, Clone)]

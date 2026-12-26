@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 
 use hh_core::text::one_line;
-use regex::bytes::{Regex, RegexBuilder};
+use regex::bytes::Regex;
+use regex::bytes::RegexBuilder;
 use serde::Serialize;
 use ts_rs::TS;
 
-use crate::index::{Field, Text};
+use crate::index::Field;
+use crate::index::Text;
 
 /// Matches shown per session. All of them are counted.
 const SHOWN: usize = 3;
@@ -70,7 +72,8 @@ impl Query {
             .all(|term| term.is_match(title.as_bytes()))
     }
 
-    /// Matching items in order, with the number of matches and the position of the first.
+    /// Matching items in order, with the number of matches and the position of
+    /// the first.
     pub fn items(&self, text: &Text) -> Vec<Hit> {
         let mut hits: Vec<Hit> = Vec::new();
         for found in self.terms[0].find_iter(text.bytes()) {
@@ -182,7 +185,11 @@ fn tail(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hh_core::{Body, Head, Item, Prompt, Transcript};
+    use hh_core::Body;
+    use hh_core::Head;
+    use hh_core::Item;
+    use hh_core::Prompt;
+    use hh_core::Transcript;
 
     use super::*;
     use crate::index::Index;

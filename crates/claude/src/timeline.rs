@@ -1,21 +1,36 @@
 //! Turns the lines of a thread file into a transcript.
 //!
-//! Lines are decoded in parallel into `Entry` values, which are then folded in file order.
+//! Lines are decoded in parallel into `Entry` values, which are then folded in
+//! file order.
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
 
-use hh_core::text::{SEARCH_LIMIT, clip, millis};
+use hh_core::text::SEARCH_LIMIT;
+use hh_core::text::clip;
+use hh_core::text::millis;
 use hh_core::*;
 use serde_json::value::RawValue;
 
-use crate::discover::{agent_id, agents_by_call};
-use crate::prompt::{self, Input};
-use crate::record::{Line, Part, QueuedCommand, Text, image_refs, parts, text};
-use crate::tools::{self, ToolOutcome};
+use crate::discover::agent_id;
+use crate::discover::agents_by_call;
+use crate::prompt::Input;
+use crate::prompt::{self};
+use crate::record::Line;
+use crate::record::Part;
+use crate::record::QueuedCommand;
+use crate::record::Text;
+use crate::record::image_refs;
+use crate::record::parts;
+use crate::record::text;
+use crate::tools::ToolOutcome;
+use crate::tools::{self};
 
-/// Record types that hold requests and bookkeeping, recognized without parsing the line.
-/// They make up more than a third of a typical file and have no `uuid`.
+/// Record types that hold requests and bookkeeping, recognized without parsing
+/// the line. They make up more than a third of a typical file and have no
+/// `uuid`.
 const SKIPPED: [&[u8]; 7] = [
     b"api-request",
     b"call-started",
@@ -61,7 +76,8 @@ enum Entry {
     Model(String),
     Say(Body),
     Outcome(Box<Outcome>),
-    /// Text that Claude Code added for a tool call, such as the content of a skill.
+    /// Text that Claude Code added for a tool call, such as the content of a
+    /// skill.
     Companion {
         call_id: String,
     },
@@ -601,11 +617,13 @@ fn setting(model: &str) -> Body {
 
 /// The tree that `parentUuid` spans over the records.
 ///
-/// Most forks are harmless: parallel tool calls and bookkeeping records. A fork is a rewind
-/// only when a prompt attaches to a record that already had an answer or another prompt
-/// after it. Everything below the earlier siblings was then left by the user.
+/// Most forks are harmless: parallel tool calls and bookkeeping records. A fork
+/// is a rewind only when a prompt attaches to a record that already had an
+/// answer or another prompt after it. Everything below the earlier siblings was
+/// then left by the user.
 ///
-/// Records without items are kept as well, since a prompt can be attached to one.
+/// Records without items are kept as well, since a prompt can be attached to
+/// one.
 #[derive(Default)]
 struct Branches {
     nodes: Vec<Node>,
@@ -616,7 +634,8 @@ struct Branches {
 enum Parent {
     /// The record starts a conversation.
     None,
-    /// The parent is not in the file, so nothing is known about its other children.
+    /// The parent is not in the file, so nothing is known about its other
+    /// children.
     Missing,
     Node(usize),
 }

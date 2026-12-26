@@ -1,7 +1,11 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::ParseState;
+use syntect::parsing::Scope;
+use syntect::parsing::ScopeStack;
+use syntect::parsing::SyntaxReference;
+use syntect::parsing::SyntaxSet;
 
 use crate::escape_into;
 
@@ -10,8 +14,8 @@ const LIMIT: usize = 200 << 10;
 
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
-/// CSS class by scope prefix. The innermost matching scope decides, and of its prefixes the
-/// first one listed here.
+/// CSS class by scope prefix. The innermost matching scope decides, and of its
+/// prefixes the first one listed here.
 static CLASSES: LazyLock<Vec<(Scope, &str)>> = LazyLock::new(|| {
     let classes = [
         ("comment", "c"),

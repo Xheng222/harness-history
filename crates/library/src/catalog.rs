@@ -1,21 +1,33 @@
 //! Every session of every harness, wherever it is kept.
 
-use std::collections::{HashMap, HashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use hh_core::{Adapter, Delta, LoadOptions, Millis, Result, Source, Summary, Usage};
+use hh_core::Adapter;
+use hh_core::Delta;
+use hh_core::LoadOptions;
+use hh_core::Millis;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Summary;
+use hh_core::Usage;
 use rayon::prelude::*;
 use serde::Serialize;
 use ts_rs::TS;
 use walkdir::WalkDir;
 
-use crate::index::{Index, thread_key};
-use crate::pack::{Pack, Thread};
+use crate::index::Index;
+use crate::index::thread_key;
+use crate::pack::Pack;
+use crate::pack::Thread;
 use crate::state::State;
-use crate::vault::{Shelf, Vault};
+use crate::vault::Shelf;
+use crate::vault::Vault;
 
 /// A session as the list shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -26,8 +38,8 @@ pub struct Session {
     pub harness: String,
     pub id: String,
     pub shelf: Shelf,
-    /// Kept by this app and can be restored. False on the archive shelf for sessions that
-    /// the harness archived itself.
+    /// Kept by this app and can be restored. False on the archive shelf for
+    /// sessions that the harness archived itself.
     pub packed: bool,
     pub title: String,
     pub preview: String,
@@ -67,7 +79,8 @@ pub struct Catalog {
     pub sessions: Vec<Session>,
     pub records: HashMap<String, Record>,
     pub stats: Stats,
-    /// Files in the vault that could not be read. A session in one of them may need others.
+    /// Files in the vault that could not be read. A session in one of them may
+    /// need others.
     pub unreadable: Vec<String>,
 }
 
@@ -105,8 +118,8 @@ struct Found {
 }
 
 impl Found {
-    /// A thread that cannot be read stays in the list with what is known about it. Its files
-    /// still belong to the session.
+    /// A thread that cannot be read stays in the list with what is known about
+    /// it. Its files still belong to the session.
     fn read(self, index: &Index) -> Read {
         let Self {
             adapter,
@@ -150,8 +163,8 @@ struct Read {
     is_new: bool,
 }
 
-/// Parse a thread for the index. Harnesses change their formats at any time, and one file
-/// that trips a parser must not take the app down.
+/// Parse a thread for the index. Harnesses change their formats at any time,
+/// and one file that trips a parser must not take the app down.
 pub fn parse(adapter: &dyn Adapter, source: &Source) -> Result<hh_core::Transcript> {
     let options = LoadOptions { tool_text: true };
     catch_unwind(AssertUnwindSafe(|| adapter.load(source, options)))
@@ -183,7 +196,8 @@ impl Catalog {
         stats.threads = found.len() as u32;
         stats.bytes = found.iter().map(|found| found.source.bytes).sum();
 
-        // Largest first, so that one long parse does not start when all others are done.
+        // Largest first, so that one long parse does not start when all others are
+        // done.
         found.sort_by_key(|found| std::cmp::Reverse(found.source.bytes));
         let read: Vec<Read> = found
             .into_par_iter()
@@ -285,9 +299,9 @@ impl Catalog {
         keys.collect()
     }
 
-    /// Sessions that continue from the files of this one and would lose them if it went to
-    /// another shelf, or away for good. Only what the harness has replaces such a file: other
-    /// copies may be older.
+    /// Sessions that continue from the files of this one and would lose them if
+    /// it went to another shelf, or away for good. Only what the harness has
+    /// replaces such a file: other copies may be older.
     pub fn needing(&self, key: &str, to: Option<Shelf>) -> Vec<String> {
         let Some(record) = self.records.get(key) else {
             return Vec::new();
@@ -324,8 +338,8 @@ impl Catalog {
         bases.into_iter().map(|(other, _)| other.clone()).collect()
     }
 
-    /// Whether the harness has everything that a session continues from, once the sessions in
-    /// `arrived` are back.
+    /// Whether the harness has everything that a session continues from, once
+    /// the sessions in `arrived` are back.
     pub fn is_complete(&self, record: &Record, arrived: &HashSet<String>) -> bool {
         record.bases().all(|base| {
             self.records.iter().any(|(key, other)| {
@@ -353,7 +367,8 @@ impl Record {
         self.pack.as_ref().map_or(Shelf::Active, |pack| pack.shelf)
     }
 
-    /// Whether two files claim to be the main thread, as after copying a project folder.
+    /// Whether two files claim to be the main thread, as after copying a
+    /// project folder.
     pub fn is_ambiguous(&self) -> bool {
         let mains = self.threads.iter();
         mains
@@ -404,7 +419,8 @@ impl Session {
             None if main.source.archived => Shelf::Archive,
             None => Shelf::Active,
         };
-        // The harness can have a session in its archive while another copy is in this one.
+        // The harness can have a session in its archive while another copy is in this
+        // one.
         let place = record.shelf().name();
         let bytes = match &record.pack {
             Some(pack) => pack.manifest.files.iter().map(|file| file.bytes).sum(),
@@ -473,8 +489,9 @@ fn tree_bytes(path: &Path) -> u64 {
         .sum()
 }
 
-/// Working directories of one project are written in different ways: with either case of the
-/// drive letter, with a `\\?\` prefix, or with a trailing separator.
+/// Working directories of one project are written in different ways: with
+/// either case of the drive letter, with a `\\?\` prefix, or with a trailing
+/// separator.
 pub fn project(cwd: &str) -> String {
     let path = cwd.strip_prefix(r"\\?\").unwrap_or(cwd);
     let mut path = path.to_owned();

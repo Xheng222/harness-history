@@ -1,20 +1,29 @@
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, TryLockError};
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::fs::File;
+use std::fs::TryLockError;
+use std::fs::{self};
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use hh_core::{Agent, Result, Source};
+use hh_core::Agent;
+use hh_core::Result;
+use hh_core::Source;
 use rayon::prelude::*;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
+use rusqlite::OpenFlags;
 use serde::Deserialize;
 use serde_json::Value;
 use walkdir::WalkDir;
 
 use crate::Codex;
-use crate::rollout::{self, Segment, Thread};
+use crate::rollout::Segment;
+use crate::rollout::Thread;
+use crate::rollout::{self};
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -305,7 +314,8 @@ pub(crate) fn live(adapter: &Codex) -> Result<HashSet<String>> {
         if let Some(session) = sessions.get(id) {
             return session.clone();
         }
-        // A writer may have started a new agent since discovery. Only read its ancestry.
+        // A writer may have started a new agent since discovery. Only read its
+        // ancestry.
         let paths = paths.get_or_init(|| {
             rollouts(&adapter.home)
                 .filter_map(|p| Some((thread_id(stem(&p)?).to_owned(), p)))

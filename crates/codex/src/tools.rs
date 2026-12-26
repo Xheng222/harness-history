@@ -1,5 +1,9 @@
-use hh_core::text::{SEARCH_LIMIT, clip, one_line};
-use hh_core::{ToolCall, ToolKind, ToolStatus};
+use hh_core::ToolCall;
+use hh_core::ToolKind;
+use hh_core::ToolStatus;
+use hh_core::text::SEARCH_LIMIT;
+use hh_core::text::clip;
+use hh_core::text::one_line;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -152,7 +156,8 @@ fn title(args: &Value, name: &str) -> String {
     one_line(hint, 160)
 }
 
-// Older code-mode rollouts only retained the script. Extract a literal argument without running it.
+// Older code-mode rollouts only retained the script. Extract a literal argument
+// without running it.
 fn literal(input: &str) -> Option<String> {
     let input = input.trim_start();
     if let Some(raw) = input.strip_prefix("String.raw`") {
@@ -382,7 +387,8 @@ pub(crate) fn duration(v: &Value) -> Option<u64> {
     )
 }
 
-// Skip aggregated_output, the largest field on a command, when opening for reading.
+// Skip aggregated_output, the largest field on a command, when opening for
+// reading.
 pub(crate) fn command_header(raw: &str) -> Option<ToolCall> {
     #[derive(Deserialize)]
     struct Completion {

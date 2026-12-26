@@ -1,4 +1,5 @@
-//! All sessions of all harnesses in one place: listing, reading, searching and keeping.
+//! All sessions of all harnesses in one place: listing, reading, searching and
+//! keeping.
 
 mod catalog;
 mod export;
@@ -12,38 +13,57 @@ mod vault;
 mod view;
 mod watch;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use anyhow::ensure;
+use catalog::Catalog;
+use catalog::Record;
+pub use catalog::Session;
+pub use catalog::Stats;
+use catalog::parse;
+use hh_core::Adapter;
+use hh_core::Body;
+use hh_core::Context;
+use hh_core::HarnessInfo;
+use hh_core::LoadOptions;
+use hh_core::Millis;
+use hh_core::Result;
+use hh_core::Source;
+use hh_core::Summary;
+use hh_core::Transcript;
 use hh_core::blob::Blob;
-use hh_core::{
-    Adapter, Body, Context, HarnessInfo, LoadOptions, Millis, Result, Source, Summary, Transcript,
-    text,
-};
-use rayon::prelude::*;
-use serde::Serialize;
-use ts_rs::TS;
-
-pub use catalog::{Session, Stats};
+use hh_core::text;
 pub use index::Field;
+use index::Index;
+use index::thread_key;
+use pack::Pack;
+use pack::Thread;
+use rayon::prelude::*;
 pub use search::Found;
+use search::Query;
+use serde::Serialize;
+use state::State;
+use ts_rs::TS;
 pub use vault::Shelf;
-pub use view::{BlockView, ThreadView};
+use vault::Vault;
+use vault::pack_name;
+pub use view::BlockView;
+use view::ImageAddress;
+pub use view::ThreadView;
 pub use watch::watch;
 
-use catalog::{Catalog, Record, parse};
-use index::{Index, thread_key};
-use pack::{Pack, Thread};
-use search::Query;
-use state::State;
-use vault::{Vault, pack_name};
-use view::ImageAddress;
-
-/// Parsed threads kept in memory, so that expanding a tool call does not parse again.
+/// Parsed threads kept in memory, so that expanding a tool call does not parse
+/// again.
 const KEPT_OPEN: usize = 4;
 
 pub struct Library {
@@ -55,12 +75,14 @@ pub struct Library {
     state: Mutex<State>,
     catalog: RwLock<Arc<Catalog>>,
     opened: Mutex<VecDeque<Arc<Opened>>>,
-    /// Held while files move between a harness and the vault, and while the catalog is built.
+    /// Held while files move between a harness and the vault, and while the
+    /// catalog is built.
     changing: Mutex<()>,
     unpacking: Mutex<()>,
     /// What went wrong when moves of an earlier run were settled.
     unsettled: Vec<String>,
-    /// The trash is emptied once per run, so that a wrong setting can be corrected.
+    /// The trash is emptied once per run, so that a wrong setting can be
+    /// corrected.
     emptied: AtomicBool,
     searches: AtomicU64,
 }
@@ -144,7 +166,8 @@ pub struct FoundItem {
 }
 
 impl Library {
-    /// `data` holds what cannot be rebuilt: the vault and the state. `cache` can be deleted.
+    /// `data` holds what cannot be rebuilt: the vault and the state. `cache`
+    /// can be deleted.
     pub fn open(adapters: Vec<Arc<dyn Adapter>>, data: &Path, cache: &Path) -> Self {
         let unpacked = cache.join("unpacked");
         let _ = fs::remove_dir_all(&unpacked);
@@ -217,8 +240,8 @@ impl Library {
         Ok(before.sessions != self.catalog().sessions)
     }
 
-    /// The search text of a session stays when it is packed. It is missing for an imported
-    /// pack or after the cache was deleted.
+    /// The search text of a session stays when it is packed. It is missing for
+    /// an imported pack or after the cache was deleted.
     fn index_pack(&self, record: &Record, pack: &Pack) -> Result<()> {
         let revision = record.adapter.info().revision;
         let missing: Vec<(&Thread, String)> = record
@@ -432,8 +455,8 @@ impl Library {
 
     // Searching
 
-    /// Search some sessions, best matches first. Returns nothing when a newer search was
-    /// started in the meantime.
+    /// Search some sessions, best matches first. Returns nothing when a newer
+    /// search was started in the meantime.
     pub fn search(&self, text: &str, field: Option<Field>, keys: &[String]) -> Option<Vec<Found>> {
         let ticket = self.searches.fetch_add(1, Ordering::Relaxed) + 1;
         let is_current = || self.searches.load(Ordering::Relaxed) == ticket;
@@ -562,9 +585,9 @@ impl Library {
         })
     }
 
-    /// Write copies of sessions into a folder, with those they continue from. The sessions
-    /// stay where they are. A copy that is there already is not written again, and one of an
-    /// older state is kept next to the new one.
+    /// Write copies of sessions into a folder, with those they continue from.
+    /// The sessions stay where they are. A copy that is there already is not
+    /// written again, and one of an older state is kept next to the new one.
     pub fn back_up(
         &self,
         keys: &[String],
@@ -626,8 +649,8 @@ impl Library {
         Ok(outcomes)
     }
 
-    /// Apply an action to sessions one by one. `first` names those that have to go before a
-    /// session; they join the batch when they are not in it.
+    /// Apply an action to sessions one by one. `first` names those that have to
+    /// go before a session; they join the batch when they are not in it.
     fn change(
         &self,
         keys: &[String],
@@ -687,8 +710,8 @@ impl Library {
         state.save()
     }
 
-    /// Delete what has been in the trash for longer than the user wants to keep it. Returns
-    /// whether something was deleted.
+    /// Delete what has been in the trash for longer than the user wants to keep
+    /// it. Returns whether something was deleted.
     fn empty_expired_trash(&self) -> bool {
         let days = self.state.lock().unwrap().trash_days;
         if days == 0 {

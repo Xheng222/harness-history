@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use hh_claude::Claude;
 use hh_core::*;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use tempfile::TempDir;
 
 const PROJECT: &str = "projects/F--demo";

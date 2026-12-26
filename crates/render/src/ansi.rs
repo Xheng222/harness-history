@@ -1,7 +1,7 @@
 use crate::escape_into;
 
-/// Render program output: SGR colors become spans, other escapes are dropped, and a line
-/// that was redrawn with carriage returns keeps its last state.
+/// Render program output: SGR colors become spans, other escapes are dropped,
+/// and a line that was redrawn with carriage returns keeps its last state.
 pub fn ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 32);
     let mut style = Style::default();

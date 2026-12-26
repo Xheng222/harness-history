@@ -1,18 +1,20 @@
 //! Brings the page back when the process that shows it dies.
 //!
-//! Overlay and capture tools load themselves into every process that draws, and WebView2 does
-//! not always survive that. The window would stay open without content.
+//! Overlay and capture tools load themselves into every process that draws, and
+//! WebView2 does not always survive that. The window would stay open without
+//! content.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
-use tauri::{AppHandle, Manager, WebviewWindow};
-use webview2_com::Microsoft::Web::WebView2::Win32::{
-    COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-};
+use tauri::AppHandle;
+use tauri::Manager;
+use tauri::WebviewWindow;
+use webview2_com::Microsoft::Web::WebView2::Win32;
 use webview2_com::ProcessFailedEventHandler;
 
-/// How often the app was restarted right after its start. Handed on to the next process.
+/// How often the app was restarted right after its start. Handed on to the next
+/// process.
 const RESTARTS: &str = "HARNESS_HISTORY_RESTARTS";
 const MOST_RESTARTS: u32 = 5;
 /// After this time a failure has nothing to do with the start.
@@ -23,14 +25,16 @@ pub fn watch(window: &WebviewWindow) -> tauri::Result<()> {
     let started = Instant::now();
     window.with_webview(move |webview| {
         let handler = ProcessFailedEventHandler::create(Box::new(move |page, args| {
-            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            let mut kind = Win32::COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             if let Some(args) = args {
                 // SAFETY: `kind` outlives the call.
                 unsafe { args.ProcessFailedKind(&mut kind)? };
             }
             match kind {
-                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => restart(&app, started),
-                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
+                Win32::COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
+                    restart(&app, started)
+                }
+                Win32::COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
                     if let Some(page) = page {
                         // SAFETY: called on the thread that owns the page.
                         unsafe { page.Reload()? };
@@ -59,7 +63,8 @@ fn restart(app: &AppHandle, started: Instant) {
     if restarts >= MOST_RESTARTS {
         return app.exit(1);
     }
-    // SAFETY: the process ends right after this, and nothing else reads its environment.
+    // SAFETY: the process ends right after this, and nothing else reads its
+    // environment.
     unsafe { std::env::set_var(RESTARTS, (restarts + 1).to_string()) };
     app.request_restart();
 }

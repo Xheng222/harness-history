@@ -13,7 +13,7 @@ id: string,
  */
 name: string, 
 /**
- * Raised whenever `load` starts to produce different results for the same file,
- * so that indexed summaries and search text are rebuilt.
+ * Raised whenever `load` starts to produce different results for the same
+ * file, so that indexed summaries and search text are rebuilt.
  */
 revision: number, };

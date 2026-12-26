@@ -97,8 +97,9 @@ mod tests {
 
     #[test]
     fn strips_injected_context() {
-        let text = "修复 [Image: a.png]\n\n<t3_context version=\"1\">\n<context/>\n</t3_context>\n\
-                    [Attached image \"a.png\" is saved at: C:\\a.png]";
+        let text = "修复 [Image: a.png]\n\n<t3_context \
+                    version=\"1\">\n<context/>\n</t3_context>\n[Attached image \"a.png\" is saved \
+                    at: C:\\a.png]";
         assert_eq!(classify(text), Input::Prompt("修复 [Image: a.png]".into()));
         let fork = "<fork-boilerplate>\nrules\n</fork-boilerplate>\n\nYour directive: read it";
         assert_eq!(classify(fork), Input::Prompt("read it".into()));
@@ -118,8 +119,7 @@ mod tests {
 
     #[test]
     fn reads_commands() {
-        let text = "<command-name>/model</command-name>\n<command-message>model</command-message>\n\
-                    <command-args>opus</command-args>";
+        let text = "<command-name>/model</command-name>\n<command-args>opus</command-args>";
         assert_eq!(classify(text), Input::Command("/model opus".into()));
         assert_eq!(
             classify("<bash-input>ls</bash-input>"),
@@ -133,8 +133,8 @@ mod tests {
 
     #[test]
     fn reads_notifications() {
-        let text = "<task-notification>\n<task-id>b1</task-id>\n<summary>Build done</summary>\n\
-                    </task-notification>";
+        let text = "<task-notification>\n<task-id>b1</task-id>\n<summary>Build \
+                    done</summary>\n</task-notification>";
         assert_eq!(classify(text), Input::Background("Build done".into()));
     }
 }

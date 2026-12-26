@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use hh_core::Result;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 
 use crate::files::write_json;
 
@@ -35,7 +37,8 @@ impl Default for State {
 }
 
 impl State {
-    /// When the decisions of the user cannot be read, nothing in the trash is deleted.
+    /// When the decisions of the user cannot be read, nothing in the trash is
+    /// deleted.
     pub fn open(folder: &Path) -> Self {
         let file = folder.join("state.json");
         let unknown = Self {
