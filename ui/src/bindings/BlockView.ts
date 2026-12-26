@@ -9,4 +9,4 @@ export type BlockView = { "type": "text", style: TextStyle, role: Role, lang: st
 /**
  * Full size in bytes when only the start is included.
  */
-clipped: number | null, } | { "type": "diff", path: string, change: Change, delta: Delta, html: string, } | { "type": "image" } & ImageView | { "type": "file", path: string, bytes: number | null, exists: boolean, };
+clipped: number | null, } | { "type": "diff", path: string, change: Change, delta: Delta, html: string, clipped: number | null, } | { "type": "image" } & ImageView | { "type": "file", path: string, bytes: number | null, exists: boolean, };

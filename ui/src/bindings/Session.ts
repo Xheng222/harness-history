@@ -31,4 +31,8 @@ bytes: number,
 /**
  * Size of the pack, for a packed session.
  */
-packed_bytes: number | null, live: boolean, pinned: boolean, };
+packed_bytes: number | null, live: boolean, pinned: boolean, 
+/**
+ * Command that continues the session. Missing for packed sessions.
+ */
+resume: string | null, };

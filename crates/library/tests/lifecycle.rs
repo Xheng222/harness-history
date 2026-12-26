@@ -1,0 +1,806 @@
+//! A session on its way through the shelves, on an invented Claude Code home.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
+
+use hh_claude::Claude;
+use hh_core::blob::Blob;
+use hh_core::{Adapter, BlobRef, Block, HarnessInfo, Item, LoadOptions, Source, Transcript};
+use hh_library::{Library, Outcome, Refusal, Session, Shelf};
+use tempfile::TempDir;
+
+const SESSION: &str = "11111111-2222-3333-4444-555555555555";
+
+struct Fixture {
+    folder: TempDir,
+    library: Library,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().join("home/projects/F--work-atlas");
+        let agents = project.join(SESSION).join("subagents");
+        fs::create_dir_all(&agents).unwrap();
+        fs::write(project.join(format!("{SESSION}.jsonl")), main_thread()).unwrap();
+        fs::write(agents.join("agent-a1.jsonl"), agent_thread()).unwrap();
+        let meta = r#"{"agentType":"Explore","description":"Find the parser","toolUseId":"t2"}"#;
+        fs::write(agents.join("agent-a1.meta.json"), meta).unwrap();
+        fs::create_dir_all(folder.path().join("home/session-env").join(SESSION)).unwrap();
+        // A second session that must never be touched.
+        fs::write(project.join("other.jsonl"), agent_thread()).unwrap();
+        let library = open(folder.path());
+        library.refresh().unwrap();
+        Self { folder, library }
+    }
+
+    fn home(&self) -> BTreeMap<String, (Vec<u8>, std::time::SystemTime)> {
+        let home = self.folder.path().join("home");
+        walk(&home)
+            .into_iter()
+            .map(|path| {
+                let modified = fs::metadata(&path).unwrap().modified().unwrap();
+                let name = path
+                    .strip_prefix(&home)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                (name, (fs::read(&path).unwrap(), modified))
+            })
+            .collect()
+    }
+
+    fn session(&self) -> Session {
+        let sessions = self.library.snapshot().sessions;
+        sessions
+            .into_iter()
+            .find(|session| session.id == SESSION)
+            .unwrap()
+    }
+
+    fn key(&self) -> [String; 1] {
+        [self.session().key]
+    }
+
+    fn main_path(&self) -> PathBuf {
+        let path = format!("home/projects/F--work-atlas/{SESSION}.jsonl");
+        self.folder.path().join(path)
+    }
+
+    fn write_main(&self, content: &str) {
+        fs::write(self.main_path(), content).unwrap();
+    }
+
+    /// Another library over the same folders.
+    fn with(&self, adapter: Hooked) -> Library {
+        let folder = self.folder.path();
+        let library = Library::open(
+            vec![Arc::new(adapter)],
+            &folder.join("data"),
+            &folder.join("cache"),
+        );
+        library.refresh().unwrap();
+        library
+    }
+
+    fn packs(&self) -> Vec<PathBuf> {
+        let mut packs = walk(&self.folder.path().join("data/vault"));
+        packs.retain(|path| !path.ends_with("lock"));
+        packs
+    }
+}
+
+fn open(folder: &Path) -> Library {
+    let claude = Claude::new(folder.join("home"));
+    Library::open(
+        vec![Arc::new(claude)],
+        &folder.join("data"),
+        &folder.join("cache"),
+    )
+}
+
+fn walk(folder: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            files.extend(walk(&entry.path()));
+        } else {
+            files.push(entry.path());
+        }
+    }
+    files
+}
+
+fn line(kind: &str, id: u32, content: &str) -> String {
+    let parent = if id == 1 {
+        "null".into()
+    } else {
+        format!("\"u{}\"", id - 1)
+    };
+    format!(
+        r#"{{"parentUuid":{parent},"isSidechain":false,"type":"{kind}","message":{{"role":"{kind}","model":"claude-opus-5-6","id":"m{id}","content":{content},"usage":{{"input_tokens":10,"output_tokens":5}}}},"uuid":"u{id}","timestamp":"2026-12-01T10:00:0{id}.000Z","cwd":"F:\\work\\atlas","sessionId":"{SESSION}","version":"2.1.358"}}"#
+    )
+}
+
+fn main_thread() -> String {
+    [
+        line("user", 1, r#""重构 parser 模块""#),
+        line("assistant", 2, r#"[{"type":"tool_use","id":"t2","name":"Agent","input":{"description":"Find the parser","prompt":"Look for it"}}]"#),
+        line("user", 3, r#"[{"type":"tool_result","tool_use_id":"t2","content":"src/parser.rs"}]"#),
+        line("assistant", 4, r#"[{"type":"text","text":"The parser is in `src/parser.rs`."}]"#),
+    ]
+    .join("\n")
+}
+
+fn agent_thread() -> String {
+    [
+        line("user", 1, r#""Look for it""#),
+        line("assistant", 2, r#"[{"type":"text","text":"Found."}]"#),
+    ]
+    .join("\n")
+}
+
+#[test]
+fn lists_a_session_with_its_agents() {
+    let fixture = Fixture::new();
+    let session = fixture.session();
+    assert_eq!(session.title, "重构 parser 模块");
+    assert_eq!((session.agents, session.prompts, session.tools), (1, 1, 1));
+    assert_eq!(session.project, "F:\\work\\atlas");
+    assert_eq!((session.usage.input, session.usage.output), (30, 15));
+
+    let view = fixture.library.thread(&session.key, None).unwrap();
+    assert_eq!(view.agents[0].task, "Find the parser");
+    let agent = &view.agents[0].thread;
+    let view = fixture.library.thread(&session.key, Some(agent)).unwrap();
+    assert_eq!(view.parents[0].thread, SESSION);
+}
+
+#[test]
+fn archiving_and_restoring_leaves_the_home_as_it_was() {
+    let fixture = Fixture::new();
+    let before = fixture.home();
+    let stored = fixture
+        .library
+        .store(&fixture.key(), Shelf::Archive, |_| {})
+        .unwrap();
+    assert_eq!(stored[0].error, None);
+    assert_eq!(
+        fixture.home().keys().collect::<Vec<_>>(),
+        ["projects\\F--work-atlas\\other.jsonl"]
+            .map(|path| path.replace('\\', std::path::MAIN_SEPARATOR_STR))
+            .iter()
+            .collect::<Vec<_>>()
+    );
+
+    let session = fixture.session();
+    assert_eq!(
+        (session.shelf, session.packed, session.agents),
+        (Shelf::Archive, true, 1)
+    );
+    let view = fixture.library.thread(&session.key, None).unwrap();
+    assert_eq!(view.items.len(), 3);
+    assert!(
+        !fixture
+            .library
+            .detail(&session.key, SESSION, 1, false)
+            .unwrap()
+            .is_empty()
+    );
+
+    let restored = fixture.library.restore(&fixture.key(), |_| {}).unwrap();
+    assert_eq!(restored[0].error, None);
+    assert_eq!(fixture.home(), before);
+    assert_eq!(fixture.session().shelf, Shelf::Active);
+}
+
+#[test]
+fn deleting_goes_through_the_trash() {
+    let fixture = Fixture::new();
+    let refused = fixture.library.delete(&fixture.key(), |_| {}).unwrap();
+    assert!(refused[0].error.is_some());
+    assert_eq!(fixture.home().len(), 4);
+
+    fixture
+        .library
+        .store(&fixture.key(), Shelf::Trash, |_| {})
+        .unwrap();
+    let trashed = |modified: Option<Duration>| {
+        if let Some(age) = modified {
+            let pack = fs::File::options()
+                .write(true)
+                .open(&fixture.packs()[0])
+                .unwrap();
+            pack.set_modified(SystemTime::now() - age).unwrap();
+        }
+        let library = open(fixture.folder.path());
+        library.refresh().unwrap();
+        library.snapshot().sessions.len()
+    };
+    let day = Duration::from_secs(24 * 60 * 60);
+    assert_eq!((trashed(None), trashed(Some(29 * day))), (2, 2));
+    let deleted = fixture.library.delete(&fixture.key(), |_| {}).unwrap();
+    assert_eq!(deleted[0].error, None);
+
+    let key = ["active:claude:other".to_owned()];
+    fixture.library.store(&key, Shelf::Trash, |_| {}).unwrap();
+    assert_eq!(trashed(Some(31 * day)), 0);
+    fixture.library.refresh().unwrap();
+    let sessions = fixture.library.snapshot().sessions;
+    assert!(sessions.iter().all(|session| session.id != SESSION));
+}
+
+#[test]
+fn a_backup_can_be_imported_elsewhere() {
+    let fixture = Fixture::new();
+    let folder = tempfile::tempdir().unwrap();
+    let outcome = fixture
+        .library
+        .back_up(&fixture.key(), folder.path(), |_| {})
+        .unwrap();
+    assert_eq!(outcome[0].error, None);
+    assert_eq!(fixture.session().shelf, Shelf::Active);
+    let backup = walk(folder.path());
+    assert_eq!(backup.len(), 1);
+
+    let other = tempfile::tempdir().unwrap();
+    let library = open(other.path());
+    assert_eq!(library.import(&backup).unwrap()[0].error, None);
+    let keys: Vec<String> = library
+        .snapshot()
+        .sessions
+        .iter()
+        .map(|session| session.key.clone())
+        .collect();
+    assert_eq!(library.search("parser", None, &keys).unwrap().len(), 1);
+    let again = library.back_up(&keys, folder.path(), |_| {}).unwrap();
+    assert_eq!((&again[0].error, walk(folder.path()).len()), (&None, 1));
+    assert_eq!(library.restore(&keys, |_| {}).unwrap()[0].error, None);
+    assert_eq!(library.snapshot().sessions[0].shelf, Shelf::Active);
+}
+
+#[test]
+fn a_backup_of_a_newer_state_is_kept_next_to_the_old_one() {
+    let fixture = Fixture::new();
+    let folder = tempfile::tempdir().unwrap();
+    let back_up = || {
+        let outcome = fixture
+            .library
+            .back_up(&fixture.key(), folder.path(), |_| {});
+        assert_eq!(outcome.unwrap()[0].error, None);
+        walk(folder.path()).len()
+    };
+    assert_eq!((back_up(), back_up()), (1, 1));
+    fixture.write_main(&(main_thread() + "\n"));
+    assert_eq!((back_up(), back_up()), (2, 2));
+}
+
+#[test]
+fn an_old_session_is_not_deleted_by_the_harness_after_it_is_back() {
+    let fixture = Fixture::new();
+    let day = Duration::from_secs(24 * 60 * 60);
+    let age_after = |age: Duration| {
+        let path = fixture.main_path();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+        drop(file);
+        let library = &fixture.library;
+        let stored = library.store(&fixture.key(), Shelf::Archive, |_| {});
+        assert_eq!(stored.unwrap()[0].error, None);
+        let restored = library.restore(&fixture.key(), |_| {});
+        assert_eq!(restored.unwrap()[0].error, None);
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        modified.elapsed().unwrap_or_default().as_secs() / day.as_secs()
+    };
+    assert_eq!((age_after(10 * day), age_after(40 * day)), (10, 0));
+}
+
+#[test]
+fn a_cache_that_cannot_be_written_stops_nothing() {
+    let fixture = Fixture::new();
+    let index = fixture.folder.path().join("cache/index.json");
+    fs::remove_file(&index).unwrap();
+    fs::create_dir(&index).unwrap();
+    fixture.write_main(&(main_thread() + "\n"));
+    let library = &fixture.library;
+    let outcome = library.store(&fixture.key(), Shelf::Trash, |_| {}).unwrap();
+    assert_eq!(outcome[0].error, None);
+    assert!(!library.snapshot().stats.problems.is_empty());
+    let outcome = library.delete(&fixture.key(), |_| {}).unwrap();
+    assert_eq!(outcome[0].error, None);
+}
+
+#[test]
+fn nothing_is_deleted_while_a_pack_cannot_be_read() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    library.store(&fixture.key(), Shelf::Trash, |_| {}).unwrap();
+    let archive = fixture.folder.path().join("data/vault/archive");
+    fs::create_dir_all(&archive).unwrap();
+    fs::write(archive.join("claude-other.tar.zst"), "damaged").unwrap();
+    let outcome = library.delete(&fixture.key(), |_| {}).unwrap();
+    assert!(outcome[0].error.as_ref().unwrap().contains("claude-other"));
+}
+
+/// Where files wait while a session leaves its harness.
+fn transit(folder: &Path) -> PathBuf {
+    folder.join(format!(
+        "home/.harness-history/leaving/archive/claude-{SESSION}.tar.zst/home"
+    ))
+}
+
+#[test]
+fn an_interrupted_move_is_undone_or_finished_at_the_next_start() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder.path();
+    let before = fixture.home();
+    let project = "projects/F--work-atlas";
+    let leave = || {
+        let transit = transit(folder).join(project);
+        fs::create_dir_all(&transit).unwrap();
+        let name = format!("{SESSION}.jsonl");
+        let main = folder.join("home").join(project).join(&name);
+        fs::rename(main, transit.join(name)).unwrap();
+    };
+
+    leave();
+    assert_ne!(fixture.home(), before);
+    open(folder);
+    assert_eq!(fixture.home(), before);
+    assert!(!folder.join("home/.harness-history").exists());
+
+    // Once the pack is on its shelf, the originals are not needed any more.
+    let backups = tempfile::tempdir().unwrap();
+    let library = &fixture.library;
+    library
+        .back_up(&fixture.key(), backups.path(), |_| {})
+        .unwrap();
+    library.import(&walk(backups.path())).unwrap();
+    leave();
+    let library = open(folder);
+    assert!(!folder.join("home/.harness-history").exists());
+    library.refresh().unwrap();
+    let key = format!("archive:claude:{SESSION}");
+    let outcome = library.restore(&[key], |_| {}).unwrap();
+    assert_eq!(outcome[0].error, None);
+    assert_eq!(fixture.home(), before);
+
+    // Unless the pack is another version of the session, even one with the same size and time,
+    // or is damaged.
+    let path = fixture.main_path();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    library.import(&walk(backups.path())).unwrap();
+    fixture.write_main(&main_thread().replace("Look for it", "Search it!!"));
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    let changed = fixture.home();
+    leave();
+    open(folder);
+    assert_eq!(fixture.home(), changed);
+
+    fixture.write_main(&main_thread());
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    let pack = fixture.packs().remove(0);
+    let bytes = fs::read(&pack).unwrap();
+    fs::write(&pack, &bytes[..bytes.len() - 4]).unwrap();
+    leave();
+    open(folder);
+    assert_eq!(fixture.home(), before);
+}
+
+#[test]
+fn an_interrupted_restore_is_finished_by_the_next_one() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder.path();
+    let library = &fixture.library;
+    let before = fixture.home();
+    let agent = format!("home/projects/F--work-atlas/{SESSION}/subagents/agent-a1.jsonl");
+    for present in [folder.join(agent), fixture.main_path()] {
+        let content = fs::read(&present).unwrap();
+        let modified = fs::metadata(&present).unwrap().modified().unwrap();
+        library
+            .store(&fixture.key(), Shelf::Archive, |_| {})
+            .unwrap();
+        fs::create_dir_all(present.parent().unwrap()).unwrap();
+        fs::write(&present, content).unwrap();
+        let file = fs::File::options().write(true).open(&present).unwrap();
+        file.set_modified(modified).unwrap();
+        drop(file);
+        let key = [format!("archive:claude:{SESSION}")];
+        let outcome = library.restore(&key, |_| {}).unwrap();
+        assert_eq!(outcome[0].error, None);
+        assert_eq!(fixture.home(), before);
+        assert_eq!(fixture.packs(), Vec::<PathBuf>::new());
+    }
+}
+
+#[test]
+fn a_session_is_not_mixed_with_another_copy_of_it() {
+    let fixture = Fixture::new();
+    let folder = tempfile::tempdir().unwrap();
+    let library = &fixture.library;
+    library
+        .back_up(&fixture.key(), folder.path(), |_| {})
+        .unwrap();
+    library.import(&walk(folder.path())).unwrap();
+    fixture.write_main(&(main_thread() + "\n"));
+    let before = fixture.home();
+    let refusal = |outcomes: Vec<Outcome>| outcomes[0].refusal;
+    let active = [format!("active:claude:{SESSION}")];
+    let archived = [format!("archive:claude:{SESSION}")];
+    let taken = Some(Refusal::Taken);
+    assert_eq!(
+        refusal(library.store(&active, Shelf::Archive, |_| {}).unwrap()),
+        taken
+    );
+    assert_eq!(refusal(library.restore(&archived, |_| {}).unwrap()), taken);
+    assert_eq!(fixture.home(), before);
+    assert_eq!(library.snapshot().sessions.len(), 3);
+}
+
+#[test]
+fn a_file_in_use_keeps_the_whole_session_in_place() {
+    let fixture = Fixture::new();
+    let before = fixture.home();
+    let calls = AtomicU32::new(0);
+    // The session is opened between the first look and the move.
+    let library = fixture.with(Hooked {
+        live: Box::new(move || calls.fetch_add(1, Ordering::Relaxed) > 0),
+        ..Hooked::over(fixture.folder.path())
+    });
+    let outcome = library
+        .store(&fixture.key(), Shelf::Archive, |_| {})
+        .unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::InUse));
+    assert_eq!(fixture.home(), before);
+    assert_eq!(fixture.packs(), Vec::<PathBuf>::new());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let agent = format!("home/projects/F--work-atlas/{SESSION}/subagents/agent-a1.jsonl");
+        let path = fixture.folder.path().join(agent);
+        // One that others may only read, and one that could be moved while it is written.
+        for share in [1, 7] {
+            let file = fs::File::options()
+                .append(true)
+                .share_mode(share)
+                .open(&path);
+            let outcome = fixture
+                .library
+                .store(&fixture.key(), Shelf::Archive, |_| {})
+                .unwrap();
+            assert!(outcome[0].error.is_some());
+            drop(file.unwrap());
+            assert_eq!(fixture.home(), before);
+            assert_eq!(fixture.packs(), Vec::<PathBuf>::new());
+        }
+    }
+}
+
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let status = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        // `mklink` does not accept forward slashes.
+        .args([link, target].map(|path| path.to_string_lossy().replace('/', "\\")))
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+}
+
+#[cfg(windows)]
+#[test]
+fn files_behind_a_junction_stay() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder.path();
+    let project = folder.join("home/projects/F--work-atlas");
+    fs::rename(&project, folder.join("elsewhere")).unwrap();
+    junction(&project, &folder.join("elsewhere"));
+    let before = fixture.home();
+    let outcome = fixture
+        .library
+        .store(&fixture.key(), Shelf::Trash, |_| {})
+        .unwrap();
+    assert!(outcome[0].error.as_ref().unwrap().contains("is a link"));
+    assert_eq!(fixture.home(), before);
+
+    fs::remove_dir(&project).unwrap();
+    fs::rename(folder.join("elsewhere"), &project).unwrap();
+    fs::rename(project.join(SESSION), folder.join("agents")).unwrap();
+    junction(&project.join(SESSION), &folder.join("agents"));
+    let outcome = fixture
+        .library
+        .store(&fixture.key(), Shelf::Trash, |_| {})
+        .unwrap();
+    assert!(outcome[0].error.as_ref().unwrap().contains("is a link"));
+    assert_eq!(fixture.home(), before);
+
+    let other = folder.join("other");
+    fs::create_dir_all(other.join("arriving")).unwrap();
+    fs::write(other.join("arriving/unrelated"), "").unwrap();
+    junction(&folder.join("home/.harness-history"), &other);
+    open(folder);
+    assert!(other.join("arriving/unrelated").exists());
+}
+
+#[test]
+fn refuses_packs_that_are_not_in_order() {
+    let fixture = Fixture::new();
+    let folder = tempfile::tempdir().unwrap();
+    fixture
+        .library
+        .back_up(&fixture.key(), folder.path(), |_| {})
+        .unwrap();
+    let backup = walk(folder.path()).remove(0);
+    let bytes = fs::read(&backup).unwrap();
+    let cut = folder.path().join("cut.tar.zst");
+    fs::write(&cut, &bytes[..bytes.len() - 4]).unwrap();
+
+    // Adds a file to the archive, and to its manifest when `listed` is set.
+    let plant = |name: &str, listed: bool| {
+        let mut archive = tar::Archive::new(zstd::Decoder::new(&bytes[..]).unwrap());
+        let mut out = tar::Builder::new(Vec::new());
+        let mut append = |path: &str, content: &[u8]| {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            out.append_data(&mut header, path, content).unwrap();
+        };
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut content = Vec::new();
+            entry.read_to_end(&mut content).unwrap();
+            if path == "manifest.json" && listed {
+                let mut manifest: serde_json::Value = serde_json::from_slice(&content).unwrap();
+                let file = serde_json::json!({ "path": name, "bytes": 2, "modified": 0 });
+                manifest["files"].as_array_mut().unwrap().push(file);
+                content = serde_json::to_vec(&manifest).unwrap();
+            }
+            append(&path, &content);
+        }
+        append(&format!("home/{name}"), b"{}");
+        let path = folder.path().join(format!("{listed}.tar.zst"));
+        let packed = zstd::encode_all(&out.into_inner().unwrap()[..], 3).unwrap();
+        fs::write(&path, packed).unwrap();
+        path
+    };
+
+    let other = tempfile::tempdir().unwrap();
+    let library = open(other.path());
+    let broken = [
+        cut,
+        plant("settings.json", false),
+        plant("settings.json", true),
+    ];
+    for outcome in library.import(&broken).unwrap() {
+        assert!(outcome.error.is_some(), "{}", outcome.key);
+    }
+    assert_eq!(library.snapshot().sessions.len(), 0);
+    assert_eq!(library.import(&[backup]).unwrap()[0].error, None);
+}
+
+#[test]
+fn a_deleted_session_leaves_nothing_in_the_cache() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    let holds_text = || {
+        let files = walk(fixture.folder.path());
+        files.iter().any(|path| {
+            let bytes = fs::read(path).unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            text.contains("重构 parser") && !path.ends_with("state.json")
+        })
+    };
+    library.store(&fixture.key(), Shelf::Trash, |_| {}).unwrap();
+    library.thread(&fixture.session().key, None).unwrap();
+    assert!(holds_text());
+    library.delete(&fixture.key(), |_| {}).unwrap();
+    assert!(!holds_text());
+}
+
+#[test]
+fn two_files_with_one_id_are_only_shown() {
+    let fixture = Fixture::new();
+    let projects = fixture.folder.path().join("home/projects");
+    let name = format!("{SESSION}.jsonl");
+    fs::create_dir(projects.join("F--copy")).unwrap();
+    fs::copy(
+        projects.join("F--work-atlas").join(&name),
+        projects.join("F--copy").join(&name),
+    )
+    .unwrap();
+    let before = fixture.home();
+    let outcome = fixture
+        .library
+        .store(&fixture.key(), Shelf::Trash, |_| {})
+        .unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::Ambiguous));
+    assert_eq!(fixture.home(), before);
+    assert_eq!(fixture.session().agents, 1);
+}
+
+#[test]
+fn restoring_never_overwrites() {
+    let fixture = Fixture::new();
+    fixture
+        .library
+        .store(&fixture.key(), Shelf::Archive, |_| {})
+        .unwrap();
+    let path = fixture
+        .folder
+        .path()
+        .join(format!("home/projects/F--work-atlas/{SESSION}.jsonl"));
+    fs::write(&path, "new").unwrap();
+    let sessions = fixture.library.snapshot().sessions;
+    let packed = sessions.iter().find(|session| session.packed).unwrap();
+    let outcome = fixture
+        .library
+        .restore(std::slice::from_ref(&packed.key), |_| {})
+        .unwrap();
+    assert!(outcome[0].error.is_some());
+    assert_eq!(fs::read_to_string(path).unwrap(), "new");
+}
+
+#[test]
+fn a_session_in_use_stays_in_place() {
+    let fixture = Fixture::new();
+    let sessions = fixture.folder.path().join("home/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let pid = std::process::id();
+    let running = format!(r#"{{"pid":{pid},"sessionId":"{SESSION}"}}"#);
+    fs::write(sessions.join(format!("{pid}.json")), running).unwrap();
+    let outcome = fixture
+        .library
+        .store(&fixture.key(), Shelf::Trash, |_| {})
+        .unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::InUse));
+    assert!(fixture.session().live);
+}
+
+/// Claude Code with changes: the other session can be a fork that still reads the main one,
+/// and every session can become live.
+struct Hooked {
+    claude: Claude,
+    forks: bool,
+    live: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Hooked {
+    fn over(folder: &Path) -> Self {
+        Self {
+            claude: Claude::new(folder.join("home")),
+            forks: false,
+            live: Box::new(|| false),
+        }
+    }
+}
+
+impl Adapter for Hooked {
+    fn info(&self) -> HarnessInfo {
+        self.claude.info()
+    }
+
+    fn home(&self) -> &Path {
+        self.claude.home()
+    }
+
+    fn at(&self, home: &Path) -> Arc<dyn Adapter> {
+        self.claude.at(home)
+    }
+
+    fn watch_roots(&self) -> Vec<PathBuf> {
+        self.claude.watch_roots()
+    }
+
+    fn discover(&self) -> hh_core::Result<Vec<Source>> {
+        let mut sources = self.claude.discover()?;
+        for source in sources.iter_mut().filter(|source| source.id == "other") {
+            source.base = self.forks.then(|| SESSION.into());
+        }
+        Ok(sources)
+    }
+
+    fn live(&self) -> hh_core::Result<HashSet<String>> {
+        let sessions = [SESSION, "other"].map(String::from);
+        Ok(sessions.into_iter().filter(|_| (self.live)()).collect())
+    }
+
+    fn load(&self, source: &Source, options: LoadOptions) -> hh_core::Result<Transcript> {
+        self.claude.load(source, options)
+    }
+
+    fn detail(&self, source: &Source, item: &Item) -> hh_core::Result<Vec<Block>> {
+        self.claude.detail(source, item)
+    }
+
+    fn blob(&self, source: &Source, blob: &BlobRef) -> hh_core::Result<Blob> {
+        self.claude.blob(source, blob)
+    }
+
+    fn footprint(&self, sources: &[&Source]) -> hh_core::Result<Vec<PathBuf>> {
+        self.claude.footprint(sources)
+    }
+
+    fn resume_command(&self, session: &str) -> Option<String> {
+        self.claude.resume_command(session)
+    }
+}
+
+#[test]
+fn a_session_leaves_and_returns_together_with_its_forks() {
+    let fixture = Fixture::new();
+    let before = fixture.home();
+    let library = fixture.with(Hooked {
+        forks: true,
+        ..Hooked::over(fixture.folder.path())
+    });
+    let main = fixture.session().key;
+    let store = |keys: &[String]| library.store(keys, Shelf::Archive, |_| {}).unwrap();
+    assert_eq!(
+        store(std::slice::from_ref(&main))[0].refusal,
+        Some(Refusal::Needed)
+    );
+
+    // A backup of the fork is of no use without the main session.
+    let folder = tempfile::tempdir().unwrap();
+    let fork = "active:claude:other".to_owned();
+    let outcome = library.back_up(std::slice::from_ref(&fork), folder.path(), |_| {});
+    assert!(
+        outcome
+            .unwrap()
+            .iter()
+            .all(|outcome| outcome.error.is_none())
+    );
+    assert_eq!(walk(folder.path()).len(), 2);
+    let alone = tempfile::tempdir().unwrap();
+    let elsewhere = Library::open(
+        vec![Arc::new(Hooked {
+            forks: true,
+            ..Hooked::over(alone.path())
+        })],
+        &alone.path().join("data"),
+        &alone.path().join("cache"),
+    );
+    let mut backups = walk(folder.path());
+    backups.retain(|path| path.to_string_lossy().contains("claude-other"));
+    elsewhere.import(&backups).unwrap();
+    let outcome = elsewhere.restore(&["archive:claude:other".into()], |_| {});
+    assert_eq!(outcome.unwrap()[0].refusal, Some(Refusal::Incomplete));
+
+    let stored = store(&[main, fork.clone()]);
+    assert!(stored.iter().all(|outcome| outcome.error.is_none()));
+    assert_eq!(stored[0].key, fork);
+    let restored = library
+        .restore(&["archive:claude:other".into()], |_| {})
+        .unwrap();
+    assert!(restored.iter().all(|outcome| outcome.error.is_none()));
+    assert_eq!(fixture.home(), before);
+}
+
+#[test]
+fn searches_words_in_every_thread() {
+    let fixture = Fixture::new();
+    let keys = fixture.key();
+    let found = fixture.library.search("PARSER", None, &keys).unwrap();
+    assert!(found[0].in_title);
+    assert_eq!(found[0].matches[0].item, 0);
+    let agent = fixture.library.search("found.", None, &keys).unwrap();
+    assert!(agent[0].matches[0].thread.ends_with("agent-a1"));
+    assert_eq!(
+        fixture
+            .library
+            .find(&keys[0], SESSION, "parser")
+            .unwrap()
+            .len(),
+        3
+    );
+}

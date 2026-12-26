@@ -17,10 +17,6 @@ key: string, thread: string, title: string, agent: Agent | null,
  */
 parents: Array<Crumb>, head: Head, path: string, 
 /**
- * Command that continues the session. Missing for packed sessions.
- */
-resume: string | null, 
-/**
  * Every sub agent of the session.
  */
 agents: Array<AgentView>, items: Array<ItemView>, sections: Array<Section>, 

@@ -1,0 +1,510 @@
+//! Every session of every harness, wherever it is kept.
+
+use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use hh_core::{Adapter, Delta, LoadOptions, Millis, Result, Source, Summary, Usage};
+use rayon::prelude::*;
+use serde::Serialize;
+use ts_rs::TS;
+use walkdir::WalkDir;
+
+use crate::index::{Index, thread_key};
+use crate::pack::{Pack, Thread};
+use crate::state::State;
+use crate::vault::{Shelf, Vault};
+
+/// A session as the list shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Session {
+    /// Identifies the session on its shelf.
+    pub key: String,
+    pub harness: String,
+    pub id: String,
+    pub shelf: Shelf,
+    /// Kept by this app and can be restored. False on the archive shelf for sessions that
+    /// the harness archived itself.
+    pub packed: bool,
+    pub title: String,
+    pub preview: String,
+    /// Working directory, normalized so that the same project compares equal.
+    pub project: String,
+    pub branch: Option<String>,
+    pub client: Option<String>,
+    pub version: Option<String>,
+    pub models: Vec<String>,
+    #[ts(type = "number | null")]
+    pub started_at: Option<Millis>,
+    #[ts(type = "number")]
+    pub updated_at: Millis,
+    #[ts(type = "number | null")]
+    pub stored_at: Option<Millis>,
+    pub prompts: u32,
+    pub tools: u32,
+    pub agents: u32,
+    pub delta: Delta,
+    /// Tokens of the main thread and all sub agents.
+    pub usage: Usage,
+    pub cost_usd: Option<f64>,
+    /// Size on disk of everything the session owns.
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Size of the pack, for a packed session.
+    #[ts(type = "number | null")]
+    pub packed_bytes: Option<u64>,
+    pub live: bool,
+    pub pinned: bool,
+    /// Command that continues the session. Missing for packed sessions.
+    pub resume: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Catalog {
+    pub sessions: Vec<Session>,
+    pub records: HashMap<String, Record>,
+    pub stats: Stats,
+    /// Files in the vault that could not be read. A session in one of them may need others.
+    pub unreadable: Vec<String>,
+}
+
+/// What stands behind a session in the list.
+pub struct Record {
+    pub adapter: Arc<dyn Adapter>,
+    pub harness: String,
+    pub session: String,
+    /// The main thread comes first.
+    pub threads: Vec<Thread>,
+    pub pack: Option<Pack>,
+}
+
+/// How the last refresh went.
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[ts(export)]
+pub struct Stats {
+    pub threads: u32,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    /// Threads that were new or had changed.
+    pub parsed: u32,
+    #[ts(type = "number")]
+    pub parsed_bytes: u64,
+    pub ms: u32,
+    /// Harness homes or threads that could not be read.
+    pub problems: Vec<String>,
+}
+
+struct Found {
+    adapter: Arc<dyn Adapter>,
+    harness: String,
+    revision: u32,
+    source: Source,
+}
+
+impl Found {
+    /// A thread that cannot be read stays in the list with what is known about it. Its files
+    /// still belong to the session.
+    fn read(self, index: &Index) -> Read {
+        let Self {
+            adapter,
+            harness,
+            revision,
+            source,
+        } = self;
+        let key = thread_key(&harness, &source);
+        let mut problem = None;
+        let mut is_new = false;
+        let summary = index.get(&key, revision).unwrap_or_else(|| {
+            is_new = true;
+            match parse(&*adapter, &source) {
+                Ok(transcript) => {
+                    let summary = Summary::of(&transcript);
+                    let kept = index.put(&key, revision, summary.clone(), &transcript);
+                    problem = kept.err();
+                    summary
+                }
+                Err(error) => {
+                    problem = Some(error);
+                    Summary::default()
+                }
+            }
+        });
+        Read {
+            adapter,
+            harness,
+            thread: Thread { source, summary },
+            problem: problem.map(|error| format!("{}: {error:#}", key)),
+            is_new,
+        }
+    }
+}
+
+struct Read {
+    adapter: Arc<dyn Adapter>,
+    harness: String,
+    thread: Thread,
+    problem: Option<String>,
+    is_new: bool,
+}
+
+/// Parse a thread for the index. Harnesses change their formats at any time, and one file
+/// that trips a parser must not take the app down.
+pub fn parse(adapter: &dyn Adapter, source: &Source) -> Result<hh_core::Transcript> {
+    let options = LoadOptions { tool_text: true };
+    catch_unwind(AssertUnwindSafe(|| adapter.load(source, options)))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("the parser failed")))
+}
+
+impl Catalog {
+    pub fn build(
+        adapters: &[Arc<dyn Adapter>],
+        index: &Index,
+        vault: &Vault,
+        state: &State,
+    ) -> Result<Self> {
+        let started = Instant::now();
+        let mut stats = Stats::default();
+        let mut found = Vec::new();
+        for adapter in adapters {
+            let info = adapter.info();
+            match adapter.discover() {
+                Ok(sources) => found.extend(sources.into_iter().map(|source| Found {
+                    adapter: adapter.clone(),
+                    harness: info.id.clone(),
+                    revision: info.revision,
+                    source,
+                })),
+                Err(error) => stats.problems.push(format!("{}: {error:#}", info.name)),
+            }
+        }
+        stats.threads = found.len() as u32;
+        stats.bytes = found.iter().map(|found| found.source.bytes).sum();
+
+        // Largest first, so that one long parse does not start when all others are done.
+        found.sort_by_key(|found| std::cmp::Reverse(found.source.bytes));
+        let read: Vec<Read> = found
+            .into_par_iter()
+            .map(|found| found.read(index))
+            .collect();
+
+        let mut groups: HashMap<(String, String), Record> = HashMap::new();
+        for read in read {
+            stats.problems.extend(read.problem);
+            if read.is_new {
+                stats.parsed += 1;
+                stats.parsed_bytes += read.thread.source.bytes;
+            }
+            let session = read.thread.source.session.clone();
+            let record = groups
+                .entry((read.harness.clone(), session.clone()))
+                .or_insert_with(|| Record {
+                    adapter: read.adapter,
+                    harness: read.harness,
+                    session,
+                    threads: Vec::new(),
+                    pack: None,
+                });
+            record.threads.push(read.thread);
+        }
+
+        let mut records: Vec<Record> = groups.into_values().collect();
+        let (packs, unreadable) = vault.list();
+        stats.problems.extend_from_slice(&unreadable);
+        for pack in packs {
+            let harness = pack.manifest.harness.clone();
+            let adapter = adapters
+                .iter()
+                .map(|adapter| (adapter, adapter.info()))
+                .find(|(_, info)| info.id == harness);
+            let Some((adapter, info)) = adapter else {
+                let path = pack.path.display();
+                stats
+                    .problems
+                    .push(format!("{path}: unknown harness {harness}"));
+                continue;
+            };
+            let mut threads = pack.manifest.threads.clone();
+            for thread in &mut threads {
+                let key = thread_key(&harness, &thread.source);
+                if let Some(summary) = index.get(&key, info.revision) {
+                    thread.summary = summary;
+                }
+            }
+            records.push(Record {
+                adapter: adapter.clone(),
+                harness,
+                session: pack.manifest.session.clone(),
+                threads,
+                pack: Some(pack),
+            });
+        }
+
+        let mut entries: Vec<(Session, Record)> = records
+            .into_par_iter()
+            .map(|mut record| {
+                record.threads.sort_by(|a, b| {
+                    let order = |thread: &Thread| {
+                        (
+                            thread.source.parent.is_some(),
+                            thread.summary.head.started_at,
+                        )
+                    };
+                    order(a).cmp(&order(b))
+                });
+                (Session::of(&record, state), record)
+            })
+            .collect();
+        entries.sort_by(|(a, _), (b, _)| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        let sessions = entries.iter().map(|(session, _)| session.clone()).collect();
+        let records = entries
+            .into_iter()
+            .map(|(session, record)| (session.key, record))
+            .collect();
+        stats.ms = started.elapsed().as_millis() as u32;
+        Ok(Self {
+            sessions,
+            records,
+            stats,
+            unreadable,
+        })
+    }
+
+    /// Every state of a thread that is on some shelf.
+    pub fn thread_keys(&self) -> HashSet<String> {
+        let keys = self.records.values().flat_map(|record| {
+            let threads = record.threads.iter();
+            threads.map(|thread| thread_key(&record.harness, &thread.source))
+        });
+        keys.collect()
+    }
+
+    /// Sessions that continue from the files of this one and would lose them if it went to
+    /// another shelf, or away for good. Only what the harness has replaces such a file: other
+    /// copies may be older.
+    pub fn needing(&self, key: &str, to: Option<Shelf>) -> Vec<String> {
+        let Some(record) = self.records.get(key) else {
+            return Vec::new();
+        };
+        let others = || self.records.iter().filter(|(other, _)| *other != key);
+        let is_in_harness = |base: &str| {
+            others().any(|(_, other)| {
+                other.pack.is_none() && other.harness == record.harness && other.owns(base)
+            })
+        };
+        others()
+            .filter(|(_, reader)| reader.harness == record.harness)
+            .filter(|(_, reader)| to.is_none_or(|to| reader.shelf() < to))
+            .filter(|(_, reader)| {
+                let mut bases = reader.bases();
+                bases.any(|base| record.owns(base) && !is_in_harness(base))
+            })
+            .map(|(other, _)| other.clone())
+            .collect()
+    }
+
+    /// Sessions that this one continues from, each on its closest shelf.
+    pub fn bases(&self, key: &str) -> Vec<String> {
+        let Some(record) = self.records.get(key) else {
+            return Vec::new();
+        };
+        let mut bases: Vec<_> = self
+            .records
+            .iter()
+            .filter(|(other, base)| *other != key && record.reads(base))
+            .collect();
+        bases.sort_by_key(|(_, base)| (&base.session, base.shelf()));
+        bases.dedup_by_key(|(_, base)| &base.session);
+        bases.into_iter().map(|(other, _)| other.clone()).collect()
+    }
+
+    /// Whether the harness has everything that a session continues from, once the sessions in
+    /// `arrived` are back.
+    pub fn is_complete(&self, record: &Record, arrived: &HashSet<String>) -> bool {
+        record.bases().all(|base| {
+            self.records.iter().any(|(key, other)| {
+                (other.pack.is_none() || arrived.contains(key))
+                    && other.harness == record.harness
+                    && other.owns(base)
+            })
+        })
+    }
+
+    /// Threads of the same session that the harness has already.
+    pub fn present(&self, record: &Record) -> Vec<&Source> {
+        let same = self.records.values().filter(|other| {
+            other.pack.is_none()
+                && other.harness == record.harness
+                && other.session == record.session
+        });
+        same.flat_map(|other| other.threads.iter().map(|thread| &thread.source))
+            .collect()
+    }
+}
+
+impl Record {
+    pub fn shelf(&self) -> Shelf {
+        self.pack.as_ref().map_or(Shelf::Active, |pack| pack.shelf)
+    }
+
+    /// Whether two files claim to be the main thread, as after copying a project folder.
+    pub fn is_ambiguous(&self) -> bool {
+        let mains = self.threads.iter();
+        mains
+            .filter(|thread| thread.source.parent.is_none())
+            .count()
+            > 1
+    }
+
+    fn owns(&self, thread: &str) -> bool {
+        self.threads.iter().any(|known| known.source.id == thread)
+    }
+
+    /// Threads of other sessions that this one continues from.
+    fn bases(&self) -> impl Iterator<Item = &str> {
+        let bases = self.threads.iter();
+        bases
+            .filter_map(|thread| thread.source.base.as_deref())
+            .filter(|base| !self.owns(base))
+    }
+
+    /// Whether this session continues from the files of another one.
+    fn reads(&self, other: &Self) -> bool {
+        other.harness == self.harness && self.bases().any(|base| other.owns(base))
+    }
+}
+
+impl Session {
+    fn of(record: &Record, state: &State) -> Self {
+        let harness = record.harness.clone();
+        let main = &record.threads[0];
+        let head = &main.summary.head;
+        let title = main.source.title.as_ref().or(head.title.as_ref());
+        let title = title.map(|title| hh_core::text::one_line(title, 200));
+        let mut usage = Usage::default();
+        let mut delta = Delta::default();
+        let mut tools = 0;
+        for thread in &record.threads {
+            usage += thread.summary.head.usage;
+            delta += thread.summary.delta;
+            tools += thread.summary.tools;
+        }
+        let updated = record
+            .threads
+            .iter()
+            .filter_map(|thread| thread.summary.head.updated_at);
+        let shelf = match &record.pack {
+            Some(pack) => pack.shelf,
+            None if main.source.archived => Shelf::Archive,
+            None => Shelf::Active,
+        };
+        // The harness can have a session in its archive while another copy is in this one.
+        let place = record.shelf().name();
+        let bytes = match &record.pack {
+            Some(pack) => pack.manifest.files.iter().map(|file| file.bytes).sum(),
+            None => footprint_bytes(record),
+        };
+        Self {
+            key: format!("{place}:{harness}:{}", record.session),
+            pinned: state.is_pinned(&harness, &record.session),
+            harness,
+            id: record.session.clone(),
+            shelf,
+            packed: record.pack.is_some(),
+            title: title
+                .filter(|title| !title.is_empty())
+                .unwrap_or(main.summary.preview.clone()),
+            preview: main.summary.preview.clone(),
+            project: head.cwd.as_deref().map(project).unwrap_or_default(),
+            branch: head.branch.clone().filter(|branch| branch != "HEAD"),
+            client: head.client.clone(),
+            version: head.version.clone(),
+            models: head.models.clone(),
+            started_at: head.started_at,
+            updated_at: updated.max().unwrap_or(main.source.modified),
+            stored_at: record.pack.as_ref().map(|pack| pack.stored_at),
+            prompts: main.summary.prompts,
+            tools,
+            agents: record
+                .threads
+                .iter()
+                .filter(|thread| thread.source.parent.is_some())
+                .count() as u32,
+            delta,
+            usage,
+            cost_usd: head.cost_usd,
+            bytes,
+            packed_bytes: record.pack.as_ref().map(|pack| pack.bytes),
+            // The id becomes part of a command, so it must not mean anything to a shell.
+            resume: (record.pack.is_none() && is_plain(&record.session))
+                .then(|| record.adapter.resume_command(&record.session))
+                .flatten(),
+            live: record.pack.is_none() && record.threads.iter().any(|thread| thread.source.live),
+        }
+    }
+}
+
+fn is_plain(id: &str) -> bool {
+    id.chars()
+        .all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_')
+}
+
+fn footprint_bytes(record: &Record) -> u64 {
+    let sources: Vec<&Source> = record.threads.iter().map(|thread| &thread.source).collect();
+    let Ok(paths) = record.adapter.footprint(&sources) else {
+        return sources.iter().map(|source| source.bytes).sum();
+    };
+    let home = record.adapter.home();
+    paths.iter().map(|path| tree_bytes(&home.join(path))).sum()
+}
+
+fn tree_bytes(path: &Path) -> u64 {
+    let entries = WalkDir::new(path).into_iter().flatten();
+    entries
+        .filter(|entry| entry.file_type().is_file())
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
+/// Working directories of one project are written in different ways: with either case of the
+/// drive letter, with a `\\?\` prefix, or with a trailing separator.
+pub fn project(cwd: &str) -> String {
+    let path = cwd.strip_prefix(r"\\?\").unwrap_or(cwd);
+    let mut path = path.to_owned();
+    if path.as_bytes().get(1) == Some(&b':') {
+        path = path.replace('/', "\\");
+        path[..1].make_ascii_uppercase();
+        if path.len() > 3 {
+            path.truncate(path.trim_end_matches('\\').len());
+        }
+    } else if path.len() > 1 {
+        path.truncate(path.trim_end_matches('/').len());
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project;
+
+    #[test]
+    fn normalizes_projects() {
+        for cwd in [
+            "f:\\work\\atlas",
+            "F:/work/atlas/",
+            "\\\\?\\F:\\work\\atlas\\",
+        ] {
+            assert_eq!(project(cwd), "F:\\work\\atlas");
+        }
+        assert_eq!(project("C:\\"), "C:\\");
+        assert_eq!(project("/home/me/atlas/"), "/home/me/atlas");
+        assert_eq!(project("/"), "/");
+    }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "hh-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-core.workspace = true
+hh-render.workspace = true
+anyhow.workspace = true
+notify = "8"
+rayon.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+tar = "0.4"
+time.workspace = true
+ts-rs.workspace = true
+walkdir.workspace = true
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+zstd = { version = "0.13", features = ["zstdmt"] }
+
+[dev-dependencies]
+hh-claude.workspace = true
+tempfile.workspace = true
