@@ -28,9 +28,6 @@
   --flash: oklch(88% 0.13 92 / 0.35);
   --focus: oklch(60% 0.12 250);
 
-  --claude: oklch(63% 0.13 42);
-  --codex: oklch(55% 0.08 215);
-
   --shadow-1: 0 0 0 1px oklch(20% 0.01 80 / 0.06), 0 1px 2px oklch(20% 0.01 80 / 0.06);
   --shadow-2:
     0 0 0 1px oklch(20% 0.01 80 / 0.07), 0 4px 12px oklch(20% 0.01 80 / 0.08),
@@ -83,9 +80,6 @@
   --mark-current: oklch(76% 0.15 75 / 0.62);
   --flash: oklch(80% 0.13 90 / 0.16);
   --focus: oklch(70% 0.11 250);
-
-  --claude: oklch(71% 0.12 42);
-  --codex: oklch(72% 0.075 210);
 
   --shadow-1: 0 0 0 1px oklch(100% 0 0 / 0.07), 0 1px 2px oklch(0% 0 0 / 0.3);
   --shadow-2:
@@ -318,11 +312,11 @@ kbd {
 }
 
 .mark-claude {
-  color: var(--claude);
+  color: #d97757;
 }
 
 .mark-codex {
-  color: var(--codex);
+  color: var(--text);
 }
 
 .delta {
