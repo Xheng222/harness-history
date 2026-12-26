@@ -37,7 +37,8 @@ target/quick/harness-history.exe
 - A copy of a Claude home needs `projects`, and for complete sessions `file-history`, `tasks` and
   `session-env`. Copy times with the files (`cp -p`), since they decide about retention.
 - `crates/codex/tests/fixtures/home` is a small invented Codex home.
-- Only one instance runs at a time. A second start brings the first one to the front.
+- Only one instance runs at a time. A second start brings the first one to the front. A build with
+  `TAURI_CONFIG='{"identifier":"dev.harness-history.test"}'` runs next to the installed app.
 
 A build that behaves like the release but is compiled in seconds, with the page inside:
 
@@ -72,8 +73,8 @@ threads under "Could not be read" in the settings.
 4. Raise `revision` in `HarnessInfo`, or indexed threads keep their old summary and text.
 5. Update [claude-code.md](claude-code.md) or [codex.md](codex.md) in the same commit.
 
-New files of a session on disk belong into `footprint`. When one is missing there, archiving leaves it
-behind. When something shared is in there, archiving takes it away from other sessions.
+New files of a session on disk belong into `footprint`. When one is missing there, deleting leaves it
+behind. When something shared is in there, deleting takes it away from other sessions.
 
 ## Adding a harness
 
@@ -133,7 +134,7 @@ Orders of magnitude for 900 MB of Claude Code history in 120 threads, on a deskt
 
 1. Raise `version` in `Cargo.toml` and run the checks above.
 2. `bun run build`. The installer is per user and needs no administrator.
-3. Start `target/release/harness-history.exe` on copies: archive all sessions, restore them, and
+3. Start `target/release/harness-history.exe` on copies: delete all sessions, restore them, and
    compare the files. Only the times of old files may differ, see `Adapter::retention`.
 4. Start it on real history and read, search and scroll.
 
@@ -148,7 +149,7 @@ it, and more sizes than the app needs. They are inputs of the build.
 | What happens | Cause |
 | --- | --- |
 | The window restarts by itself | WebView2 crashed. `RTSSHooks64.dll` of RivaTuner in the crash report is a known cause |
-| "is in use" when a session is archived | A program has one of its files open, often a harness or an editor |
+| "is in use" when a session is deleted | A program has one of its files open, often a harness or an editor |
 | A session is shown but cannot be moved | Two files have its id, usually after a project folder was copied |
 | The trash is not emptied | A file in the vault or a thread cannot be read. The settings name it |
 | `.harness-history` in a harness home | A move was interrupted. The next start finishes or undoes it |

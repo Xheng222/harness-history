@@ -3,4 +3,8 @@ import type { HarnessInfo } from "./HarnessInfo";
 import type { Session } from "./Session";
 import type { Stats } from "./Stats";
 
-export type Snapshot = { harnesses: Array<HarnessInfo>, sessions: Array<Session>, stats: Stats, trash_days: number, };
+export type Snapshot = { harnesses: Array<HarnessInfo>, sessions: Array<Session>, stats: Stats, 
+/**
+ * Days until a session in the trash is deleted for good.
+ */
+keep_days: number | null, };

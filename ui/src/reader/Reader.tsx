@@ -4,6 +4,7 @@ import * as actions from "../actions";
 import type { ThreadView } from "../bindings/ThreadView";
 import { IconButton } from "../components/Button";
 import { openMenu } from "../components/Menu";
+import { ShelfButtons } from "../components/ShelfButtons";
 import { sessionMenu } from "../components/sessionMenu";
 import { baseName, duration, fullTime, modelName } from "../format";
 import { useText } from "../i18n";
@@ -69,6 +70,7 @@ function ReaderBar({ view, atTop }: { view: ThreadView; atTop: boolean }) {
   const details = useStore((state) => state.details);
   const finding = useStore((state) => state.finding);
   const session = useStore((state) => state.sessions.find((session) => session.key === view.key));
+  const isBusy = useStore((state) => state.busy.has(view.key));
   const parent = view.parents.at(-1);
   if (!session) return <div className="bar reader-bar" data-tauri-drag-region />;
   const keys = [view.key];
@@ -105,28 +107,7 @@ function ReaderBar({ view, atTop }: { view: ThreadView; atTop: boolean }) {
           active={finding !== null}
           onClick={() => setState({ finding: finding === null ? "" : null })}
         />
-        {session.shelf === "active" && (
-          <IconButton
-            icon={Icon.archive}
-            label={text.doArchive}
-            onClick={() => void actions.store(keys, "archive")}
-          />
-        )}
-        {session.packed && (
-          <IconButton
-            icon={Icon.restore}
-            label={text.doRestore}
-            onClick={() => void actions.restore(keys)}
-          />
-        )}
-        {session.shelf !== "trash" && (
-          <IconButton
-            icon={Icon.trash}
-            label={text.doTrash}
-            keys="Del"
-            onClick={() => void actions.store(keys, "trash")}
-          />
-        )}
+        <ShelfButtons keys={keys} shelf={session.shelf} shortcut="Del" disabled={isBusy} />
         <IconButton
           icon={Icon.more}
           label={text.more}

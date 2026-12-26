@@ -7,7 +7,6 @@ import type { Field } from "./bindings/Field";
 import type { Found } from "./bindings/Found";
 import type { FoundItem } from "./bindings/FoundItem";
 import type { Outcome } from "./bindings/Outcome";
-import type { Shelf } from "./bindings/Shelf";
 import type { Snapshot } from "./bindings/Snapshot";
 import type { ThreadView } from "./bindings/ThreadView";
 
@@ -40,15 +39,13 @@ export const api = {
   find: (key: string, thread: string, text: string) =>
     invoke<FoundItem[]>("find", { key, thread, text }),
 
-  store: (keys: string[], shelf: Shelf, onProgress: Progress) =>
-    batch("store", { keys, shelf }, onProgress),
+  discard: (keys: string[], onProgress: Progress) => batch("discard", { keys }, onProgress),
   restore: (keys: string[], onProgress: Progress) => batch("restore", { keys }, onProgress),
   delete: (keys: string[], onProgress: Progress) => batch("delete", { keys }, onProgress),
   backUp: (keys: string[], folder: string, onProgress: Progress) =>
     batch("back_up", { keys, folder }, onProgress),
   import: (paths: string[]) => invoke<Outcome[]>("import", { paths }),
-  pin: (keys: string[], pinned: boolean) => invoke<void>("pin", { keys, pinned }),
-  setTrashDays: (days: number) => invoke<void>("set_trash_days", { days }),
+  setKeepDays: (days: number | null) => invoke<void>("set_keep_days", { days }),
   exportMarkdown: (key: string, thread: string, path: string) =>
     invoke<void>("export_markdown", { key, thread, path }),
 

@@ -35,8 +35,8 @@ Words used throughout the code:
 | Base | A thread of another session that this one continues from, such as after a fork |
 | Item | One step of a thread: prompt, reply, thinking, tool call, notice |
 | Span | Position of a record in the thread file |
-| Shelf | `active` in the harness, `archive`, `trash` |
-| Pack | A session in one `.tar.zst` file |
+| Shelf | `active` in the harness, or `trash` |
+| Pack | A session in one `.tar.zst` file. Every session in the trash is one |
 
 `load` keeps the conversation and one line per tool call. The input and output of a call stay in the
 file and are read through the spans of the item when it is opened. This keeps a thread of hundreds
@@ -100,7 +100,8 @@ Moving out of a harness (`Vault::store`):
 5. Mark the originals as done and delete them.
 
 Moving back (`transit::arrive`) unpacks into `.harness-history/arriving`, compares with what is there
-already, and renames the files into place, the main thread last.
+already, and renames the files into place, the main thread last. An imported backup goes the same way:
+it is checked, admitted to the trash and restored from there.
 
 `transit::recover` runs at the start. Files in `leaving` are deleted only when they are marked as
 done or their pack holds all of them; otherwise they return to the harness.
@@ -126,8 +127,8 @@ them; every other error is shown as it is.
 
 | | Content | When it is lost |
 | --- | --- | --- |
-| `vault/` | Packs in `archive/` and `trash/` | Archived sessions are gone |
-| `state.json` | Pinned sessions, days until the trash is emptied | Defaults. While it is there but unreadable, the trash is kept |
+| `vault/` | Packs in `trash/` | Deleted sessions cannot be restored |
+| `state.json` | Days until a session in the trash is deleted | Everything in the trash is kept |
 | `index/` in the cache | Summaries, search text, unpacked sessions | Rebuilt |
 
 A pack is a tar in zstd: `manifest.json`, then the files below `home/` with the paths they had in the

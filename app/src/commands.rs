@@ -13,7 +13,6 @@ use hh_library::Found;
 use hh_library::FoundItem;
 use hh_library::Library;
 use hh_library::Outcome;
-use hh_library::Shelf;
 use hh_library::Snapshot;
 use hh_library::ThreadView;
 use tauri::AppHandle;
@@ -87,13 +86,12 @@ pub fn find(library: Shared, key: &str, thread: &str, text: &str) -> Reply<Vec<F
 }
 
 #[tauri::command(async)]
-pub fn store(
+pub fn discard(
     library: Shared,
     keys: Vec<String>,
-    shelf: Shelf,
     progress: Channel<usize>,
 ) -> Reply<Vec<Outcome>> {
-    reply(|| library.store(&keys, shelf, |done| drop(progress.send(done))))
+    reply(|| library.discard(&keys, |done| drop(progress.send(done))))
 }
 
 #[tauri::command(async)]
@@ -126,13 +124,8 @@ pub fn import(library: Shared, paths: Vec<PathBuf>) -> Reply<Vec<Outcome>> {
 }
 
 #[tauri::command(async)]
-pub fn pin(library: Shared, keys: Vec<String>, pinned: bool) -> Reply<()> {
-    reply(|| library.pin(&keys, pinned))
-}
-
-#[tauri::command(async)]
-pub fn set_trash_days(library: Shared, days: u32) -> Reply<()> {
-    reply(|| library.set_trash_days(days))
+pub fn set_keep_days(library: Shared, days: Option<u32>) -> Reply<()> {
+    reply(|| library.set_keep_days(days))
 }
 
 #[tauri::command(async)]

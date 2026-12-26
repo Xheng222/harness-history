@@ -13,6 +13,7 @@ import { type Sort, getState, setState, useStore } from "../store";
 import { IconButton } from "./Button";
 import { openMenu } from "./Menu";
 import { Tail } from "./Tail";
+import { ShelfButtons } from "./ShelfButtons";
 import { sessionMenu } from "./sessionMenu";
 import { VirtualList, type VirtualListHandle } from "./VirtualList";
 
@@ -149,7 +150,7 @@ function ListHead() {
   const sort = useStore((state) => state.sort);
   const inScope = useStore(scope);
   const bytes = inScope.reduce((sum, session) => sum + (session.packed_bytes ?? session.bytes), 0);
-  const names = { active: text.all, pinned: text.pinned, archive: text.archive, trash: text.trash };
+  const names = { active: text.all, trash: text.trash };
   const title = project === null ? names[place] : baseName(project) || text.noProject;
   const sorts: [Sort, string][] = [
     ["updated", text.sortUpdated],
@@ -211,10 +212,11 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
   const language = useStore((state) => state.language);
   const isOpen = useStore((state) => state.opened === session.key);
   const isSelected = useStore((state) => state.selected.has(session.key));
+  const isBusy = useStore((state) => state.busy.has(session.key));
   const inProject = useStore((state) => state.project !== null);
   const bySize = useStore((state) => state.sort === "size");
-  const trashDays = useStore((state) => (session.shelf === "trash" ? state.trashDays : 0));
-  const daysLeft = Math.max(trashDays - daysAgo(listedAt(session)), 0);
+  const harness = useStore((state) => state.harnesses.find(({ id }) => id === session.harness));
+  const keepDays = useStore((state) => (session.shelf === "trash" ? state.keepDays : null));
 
   const click = (event: React.MouseEvent) => {
     if (event.shiftKey) actions.toggle(session.key, true);
@@ -229,6 +231,9 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
       className="session"
       data-open={isOpen || undefined}
       data-selected={isSelected || undefined}
+      data-busy={isBusy || undefined}
+      data-shelf={session.shelf}
+      inert={isBusy}
       onContextMenu={(event) => {
         event.preventDefault();
         const { selected } = getState();
@@ -249,10 +254,14 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
               {session.agents}
             </span>
           )}
-          {trashDays > 0 && <span>{text.daysLeft(daysLeft)}</span>}
+          {session.archived && (
+            <Icon.archive data-tip={text.archivedBy(harness?.name ?? session.harness)} />
+          )}
+          {keepDays !== null && (
+            <span>{text.daysLeft(Math.max(keepDays - daysAgo(listedAt(session)), 0))}</span>
+          )}
           {found && found.count > 0 && <span className="hits">{text.matches(found.count)}</span>}
         </span>
-        {session.pinned && <Icon.star className="pinned" />}
       </button>
       <button
         type="button"
@@ -267,6 +276,9 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
           <Icon.check />
         </span>
       </button>
+      <span className="session-actions">
+        <ShelfButtons keys={[session.key]} shelf={session.shelf} />
+      </span>
       {found && found.matches.length > 0 && (
         <div className="found">
           {found.matches.map((match) => (
@@ -318,11 +330,9 @@ function EmptyList() {
   const list = names.map(({ name }) => name).join(text.or);
   const reasons = {
     active: hasNone ? text.noHistory(list) : text.noSessions,
-    pinned: text.noPinned,
-    archive: text.noArchive,
     trash: text.noTrash,
   };
-  const icons = { active: Icon.sessions, pinned: Icon.star, archive: Icon.archive, trash: Icon.trash };
+  const icons = { active: Icon.sessions, trash: Icon.trash };
   const Glyph = isSearching ? Icon.search : icons[place];
   return (
     <div className="empty" key={isSearching ? "search" : place}>
@@ -369,43 +379,7 @@ function BatchBar() {
               <small>{size(bytes)}</small>
             </span>
           </button>
-          {place === "trash" ? (
-            <>
-              <IconButton
-                icon={Icon.restore}
-                label={text.doRestore}
-                onClick={() => void actions.restore(keys)}
-              />
-              <IconButton
-                icon={Icon.trash}
-                label={text.doDelete}
-                className="danger"
-                onClick={() => actions.askToDelete(keys)}
-              />
-            </>
-          ) : (
-            <>
-              {place === "archive" ? (
-                <IconButton
-                  icon={Icon.restore}
-                  label={text.doRestore}
-                  onClick={() => void actions.restore(keys)}
-                />
-              ) : (
-                <IconButton
-                  icon={Icon.archive}
-                  label={text.doArchive}
-                  onClick={() => void actions.store(keys, "archive")}
-                />
-              )}
-              <IconButton
-                icon={Icon.trash}
-                label={text.doTrash}
-                className="danger"
-                onClick={() => void actions.store(keys, "trash")}
-              />
-            </>
-          )}
+          <ShelfButtons keys={keys} shelf={place} shortcut="Del" />
           <IconButton
             icon={Icon.more}
             label={text.more}

@@ -1,11 +1,11 @@
-//! The shelves for sessions that were taken out of their harness.
+//! The trash, where sessions are kept that were taken out of their harness.
 
+use std::fs::DirEntry;
 use std::fs::File;
 use std::fs::{self};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use anyhow::ensure;
 use hh_core::Adapter;
@@ -16,7 +16,6 @@ use hh_core::disk::entries;
 use hh_core::disk::move_new;
 use rayon::iter::Either;
 use rayon::prelude::*;
-use serde::Deserialize;
 use serde::Serialize;
 use ts_rs::TS;
 
@@ -31,14 +30,14 @@ use crate::transit::{self};
 
 const EXTENSION: &str = ".tar.zst";
 
-/// Where a session is kept, from the closest to the farthest place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
+/// Where a session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum Shelf {
     /// In its harness.
     Active,
-    Archive,
+    /// Packed by this app.
     Trash,
 }
 
@@ -46,7 +45,6 @@ impl Shelf {
     pub fn name(self) -> &'static str {
         match self {
             Self::Active => "active",
-            Self::Archive => "archive",
             Self::Trash => "trash",
         }
     }
@@ -68,23 +66,34 @@ impl Vault {
             Ok(lock) => lock,
             Err(error) => return vec![format!("{}: {error:#}", self.folder.display())],
         };
-        for shelf in [Shelf::Archive, Shelf::Trash] {
-            for entry in entries(&self.shelf(shelf)).unwrap_or_default() {
-                if entry.path().extension().is_some_and(|kind| kind == DRAFT) {
-                    let _ = fs::remove_file(entry.path());
-                }
+        for entry in entries(&self.trash()).unwrap_or_default() {
+            if entry.path().extension().is_some_and(|kind| kind == DRAFT) {
+                let _ = fs::remove_file(entry.path());
             }
         }
         let recover = |adapter: &Arc<dyn Adapter>| {
-            let result = transit::recover(adapter.home(), |place| {
-                let shelf = [Shelf::Archive, Shelf::Trash]
-                    .into_iter()
-                    .find(|shelf| place.starts_with(shelf.name()))?;
-                Pack::read(self.folder.join(place), shelf).ok()
-            });
+            let find = |place: &Path| Pack::read(self.folder.join(place)).ok();
+            let result = transit::recover(adapter.home(), find);
             Some(format!("{}: {:#}", adapter.info().name, result.err()?))
         };
-        adapters.iter().filter_map(recover).collect()
+        let mut problems: Vec<String> = adapters.iter().filter_map(recover).collect();
+        problems.extend(self.adopt_archive());
+        problems
+    }
+
+    /// Version 0.1 had an archive next to the trash.
+    fn adopt_archive(&self) -> Vec<String> {
+        let archive = self.folder.join("archive");
+        let adopt = |entry: DirEntry| {
+            let from = entry.path();
+            let moved = fs::create_dir_all(self.trash())
+                .and_then(|()| move_new(&from, &self.trash().join(entry.file_name())));
+            Some(format!("{}: {}", from.display(), moved.err()?))
+        };
+        let packs = entries(&archive).unwrap_or_default().into_iter();
+        let problems = packs.filter_map(adopt).collect();
+        let _ = fs::remove_dir(archive);
+        problems
     }
 
     /// Keep other instances of the app from moving sessions while the result is
@@ -98,28 +107,23 @@ impl Vault {
         Ok(file)
     }
 
-    fn shelf(&self, shelf: Shelf) -> PathBuf {
-        self.folder.join(shelf.name())
+    fn trash(&self) -> PathBuf {
+        self.folder.join(Shelf::Trash.name())
     }
 
     /// All packs, and what is wrong with files that are none.
     pub fn list(&self) -> (Vec<Pack>, Vec<String>) {
         let mut paths = Vec::new();
         let mut problems = Vec::new();
-        for shelf in [Shelf::Archive, Shelf::Trash] {
-            let folder = self.shelf(shelf);
-            match entries(&folder) {
-                Ok(entries) => {
-                    paths.extend(entries.into_iter().map(|entry| (entry.path(), shelf)));
-                }
-                Err(error) => problems.push(format!("{}: {error}", folder.display())),
-            }
+        match entries(&self.trash()) {
+            Ok(entries) => paths.extend(entries.into_iter().map(|entry| entry.path())),
+            Err(error) => problems.push(format!("{}: {error}", self.trash().display())),
         }
-        paths.retain(|(path, _)| path.to_string_lossy().ends_with(EXTENSION));
+        paths.retain(|path| path.to_string_lossy().ends_with(EXTENSION));
         let (packs, broken): (Vec<Pack>, Vec<String>) =
             paths
                 .into_par_iter()
-                .partition_map(|(path, shelf)| match read_named(&path, shelf) {
+                .partition_map(|path| match read_named(&path) {
                     Ok(pack) => Either::Left(pack),
                     Err(error) => Either::Right(format!("{}: {error:#}", path.display())),
                 });
@@ -129,7 +133,7 @@ impl Vault {
 
     /// Move a session out of its harness.
     ///
-    /// The originals are deleted only when the pack is complete on the shelf,
+    /// The originals are deleted only when the pack is complete in the trash,
     /// and only if they are what was packed. Until then every failure puts them
     /// back. The pack is tried out in `scratch`.
     pub fn store(
@@ -137,10 +141,9 @@ impl Vault {
         adapter: &dyn Adapter,
         session: &str,
         threads: Vec<Thread>,
-        shelf: Shelf,
         scratch: &Path,
     ) -> Result<()> {
-        let place = Path::new(shelf.name()).join(pack_name(&adapter.info().id, session));
+        let place = Path::new(Shelf::Trash.name()).join(pack_name(&adapter.info().id, session));
         let target = self.folder.join(&place);
         ensure!(!target.exists(), Refusal::Taken);
         let home = adapter.home();
@@ -151,8 +154,7 @@ impl Vault {
         }
 
         ensure!(!adapter.live()?.contains(session), Refusal::InUse);
-        let folder = self.shelf(shelf);
-        let (draft, manifest) = pack::write(adapter, session, threads, &folder, scratch)?;
+        let (draft, manifest) = pack::write(adapter, session, threads, &self.trash(), scratch)?;
         let leaving = Leaving::take(home, &place, &manifest.files)?;
         let stored = leaving.hold(&manifest.files).and_then(|_held| {
             ensure!(!adapter.live()?.contains(session), Refusal::InUse);
@@ -178,39 +180,26 @@ impl Vault {
         fs::remove_file(&pack.path).context("the session was restored, but its pack remains")
     }
 
-    pub fn move_to(&self, pack: &Pack, shelf: Shelf) -> Result<()> {
-        let folder = self.shelf(shelf);
-        fs::create_dir_all(&folder)?;
-        let target = folder.join(pack.path.file_name().context("pack without a name")?);
-        ensure!(!target.exists(), Refusal::Taken);
-        // First the time, which decides when the trash is emptied.
-        File::options()
-            .write(true)
-            .open(&pack.path)?
-            .set_modified(SystemTime::now())?;
-        Ok(move_new(&pack.path, &target)?)
-    }
-
-    /// Copy a backup next to the archive. It has to be checked before it is
+    /// Copy a backup next to the packs. It has to be checked before it is
     /// admitted.
     pub fn receive(&self, path: &Path) -> Result<(Draft, Pack)> {
-        let draft = pack::copy_to_draft(path, &self.shelf(Shelf::Archive))?;
-        let pack = Pack::read(draft.path().to_owned(), Shelf::Archive)?;
+        let draft = pack::copy_to_draft(path, &self.trash())?;
+        let pack = Pack::read(draft.path().to_owned())?;
         Ok((draft, pack))
     }
 
     pub fn admit(&self, draft: Draft, pack: &Pack) -> Result<()> {
         let name = pack_name(&pack.manifest.harness, &pack.manifest.session);
-        let target = self.shelf(Shelf::Archive).join(name);
+        let target = self.trash().join(name);
         ensure!(!target.exists(), Refusal::Taken);
         draft.publish(&target)
     }
 }
 
-/// The name of a pack tells which session it is, so that no two packs on a
-/// shelf can be the same one.
-fn read_named(path: &Path, shelf: Shelf) -> Result<Pack> {
-    let pack = Pack::read(path.to_owned(), shelf)?;
+/// The name of a pack tells which session it is, so that no two packs can be
+/// the same one.
+fn read_named(path: &Path) -> Result<Pack> {
+    let pack = Pack::read(path.to_owned())?;
     let expected = pack_name(&pack.manifest.harness, &pack.manifest.session);
     ensure!(
         path.file_name() == Some(expected.as_ref()),

@@ -1,8 +1,9 @@
 import type { Found } from "./bindings/Found";
 import type { Session } from "./bindings/Session";
+import type { Shelf } from "./bindings/Shelf";
 import { daysAgo, month } from "./format";
 import { translate } from "./i18n";
-import type { Place, Sort, State } from "./store";
+import type { Sort, State } from "./store";
 
 export interface Header {
   type: "header";
@@ -29,11 +30,6 @@ function memo<A extends unknown[], R>(compute: (...args: A) => R) {
   };
 }
 
-export const isIn = (session: Session, place: Place) => {
-  if (place === "pinned") return session.pinned && session.shelf !== "trash";
-  return session.shelf === place;
-};
-
 /** Sessions in the trash are listed by the time they were put there. */
 export const listedAt = (session: Session) =>
   session.shelf === "trash" ? (session.stored_at ?? session.updated_at) : session.updated_at;
@@ -46,11 +42,11 @@ const order: Record<Sort, (session: Session) => number> = {
 };
 
 const inScope = memo(
-  (sessions: Session[], place: Place, harness: string | null, project: string | null, sort: Sort) =>
+  (sessions: Session[], place: Shelf, harness: string | null, project: string | null, sort: Sort) =>
     sessions
       .filter(
         (session) =>
-          isIn(session, place) &&
+          session.shelf === place &&
           (!harness || session.harness === harness) &&
           (project === null || session.project === project),
       )
@@ -115,10 +111,10 @@ export interface Project {
   harnesses: Set<string>;
 }
 
-export const projects = memo((sessions: Session[], place: Place, harness: string | null) => {
+export const projects = memo((sessions: Session[], place: Shelf, harness: string | null) => {
   const projects = new Map<string, Project>();
   for (const session of sessions) {
-    if (!isIn(session, place) || (harness && session.harness !== harness)) continue;
+    if (session.shelf !== place || (harness && session.harness !== harness)) continue;
     const project = projects.get(session.project);
     if (project) {
       project.count += 1;

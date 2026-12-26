@@ -391,6 +391,10 @@
   border-radius: 9px;
 }
 
+.session[data-busy] {
+  opacity: 0.45;
+}
+
 .session strong {
   overflow: hidden;
   font-weight: 400;
@@ -402,9 +406,45 @@
   color: var(--text-3);
 }
 
+/* Wide enough for the buttons that take its place. */
 .session time {
+  min-width: 25px;
   color: var(--text-3);
   font-size: 12px;
+  text-align: right;
+  transition: opacity var(--fast);
+}
+
+.session[data-shelf="trash"] time {
+  min-width: 53px;
+}
+
+.session-actions {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  display: flex;
+  opacity: 0;
+  transition: opacity var(--fast);
+}
+
+.session:hover .session-actions,
+.session:has(:focus-visible) .session-actions {
+  opacity: 1;
+}
+
+.session:hover time,
+.session:has(:focus-visible) time {
+  opacity: 0;
+}
+
+/* The bar below acts on all selected sessions instead. */
+[data-picking] .session-actions {
+  display: none;
+}
+
+[data-picking] .session time {
+  opacity: 1;
 }
 
 .meta {
@@ -450,13 +490,10 @@
   }
 }
 
-.pinned {
-  justify-self: end;
-  width: 12px;
-  height: 12px;
+.meta > svg {
   align-self: center;
-  color: var(--text-3);
-  fill: currentColor;
+  width: 13px;
+  height: 13px;
 }
 
 /* The mark of the harness turns into a checkbox. */

@@ -39,7 +39,6 @@ use xxhash_rust::xxh3::Xxh3Default;
 
 use crate::files::Draft;
 use crate::files::millis;
-use crate::vault::Shelf;
 
 const FORMAT: u32 = 1;
 const MANIFEST: &str = "manifest.json";
@@ -83,15 +82,14 @@ pub struct PackedFile {
 #[derive(Clone)]
 pub struct Pack {
     pub path: PathBuf,
-    pub shelf: Shelf,
     pub manifest: Manifest,
     pub bytes: u64,
-    /// When the session was put on this shelf.
+    /// When the session was packed.
     pub stored_at: Millis,
 }
 
 impl Pack {
-    pub fn read(path: PathBuf, shelf: Shelf) -> Result<Self> {
+    pub fn read(path: PathBuf) -> Result<Self> {
         let metadata = fs::metadata(&path)?;
         let mut archive = open(&path)?;
         let mut first = archive.entries()?.next().context("empty pack")??;
@@ -112,7 +110,6 @@ impl Pack {
         }
         Ok(Self {
             path,
-            shelf,
             manifest,
             bytes: metadata.len(),
             stored_at: millis(metadata.modified()?),
@@ -188,7 +185,7 @@ impl Pack {
     /// Write a copy with another name.
     pub fn copy(&self, target: &Path) -> Result<()> {
         let draft = copy_to_draft(&self.path, target.parent().context("no folder")?)?;
-        Self::read(draft.path().to_owned(), self.shelf)?.verify()?;
+        Self::read(draft.path().to_owned())?.verify()?;
         draft.publish(target)
     }
 }
@@ -226,7 +223,7 @@ pub fn write(
     };
     let (draft, file) = Draft::create(folder)?;
     let written = write_tar(adapter.home(), &manifest, file)?;
-    let pack = Pack::read(draft.path().to_owned(), Shelf::Archive)?;
+    let pack = Pack::read(draft.path().to_owned())?;
     let _ = fs::remove_dir_all(scratch);
     let read = pack.extract(scratch).and_then(|read| {
         pack.belongs_to_session(&*adapter.at(scratch))?;

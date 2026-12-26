@@ -31,6 +31,7 @@ use catalog::Record;
 pub use catalog::Session;
 pub use catalog::Stats;
 use catalog::parse;
+use catalog::session_key;
 use hh_core::Adapter;
 use hh_core::Body;
 use hh_core::Context;
@@ -101,7 +102,8 @@ pub struct Snapshot {
     pub harnesses: Vec<HarnessInfo>,
     pub sessions: Vec<Session>,
     pub stats: Stats,
-    pub trash_days: u32,
+    /// Days until a session in the trash is deleted for good.
+    pub keep_days: Option<u32>,
 }
 
 /// What happened to one session in a batch.
@@ -210,8 +212,7 @@ impl Library {
     }
 
     fn rebuild(&self) -> Result<bool> {
-        let state = self.state.lock().unwrap().clone();
-        let mut catalog = Catalog::build(&self.adapters, &self.index, &self.vault, &state)?;
+        let mut catalog = Catalog::build(&self.adapters, &self.index, &self.vault)?;
         catalog.stats.problems.extend_from_slice(&self.unsettled);
         let mut unpacked = HashSet::new();
         for record in catalog.records.values() {
@@ -279,7 +280,7 @@ impl Library {
             harnesses: self.adapters.iter().map(|adapter| adapter.info()).collect(),
             sessions: catalog.sessions.clone(),
             stats: catalog.stats.clone(),
-            trash_days: self.state.lock().unwrap().trash_days,
+            keep_days: self.state.lock().unwrap().keep_days,
         }
     }
 
@@ -520,44 +521,37 @@ impl Library {
 
     // Keeping
 
-    /// Move sessions to the archive or the trash.
-    pub fn store(
-        &self,
-        keys: &[String],
-        shelf: Shelf,
-        progress: impl Fn(usize),
-    ) -> Result<Vec<Outcome>> {
-        ensure!(shelf != Shelf::Active, "use restore");
-        let needing = |catalog: &Catalog, key: &str| catalog.needing(key, Some(shelf));
-        let first = |catalog: &Catalog, key: &str| {
-            let mut needing = needing(catalog, key);
-            needing.retain(|key| keys.contains(key));
-            needing
-        };
+    /// Move sessions out of their harness into the trash.
+    pub fn discard(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
+        let first = needing_among(keys);
         self.change(keys, progress, first, |batch, session, record| {
-            let needing = needing(batch.catalog, &session.key);
+            ensure!(record.pack.is_none(), "the session is in the trash");
+            let needing = batch.catalog.needing(&session.key);
             ensure!(batch.has_done(&needing), Refusal::Needed);
-            if let Some(pack) = &record.pack {
-                return self.vault.move_to(pack, shelf);
-            }
             ensure!(!record.is_ambiguous(), Refusal::Ambiguous);
             let (adapter, threads) = (&*record.adapter, record.threads.clone());
             let scratch = self.scratch();
             self.vault
-                .store(adapter, &record.session, threads, shelf, &scratch)
+                .store(adapter, &record.session, threads, &scratch)
         })
     }
 
     /// Put sessions back into their harness, with those they continue from.
     pub fn restore(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
+        let _changing = self.changing.lock().unwrap();
+        let _lock = self.vault.lock()?;
+        self.bring_back(keys, progress)
+    }
+
+    fn bring_back(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
         let packed_bases = |catalog: &Catalog, key: &str| {
             let mut bases = catalog.bases(key);
             bases.retain(|key| catalog.records[key].pack.is_some());
             bases
         };
-        self.change(keys, progress, packed_bases, |batch, _, record| {
+        self.change_locked(keys, progress, packed_bases, |batch, _, record| {
             let pack = record.pack.as_ref();
-            let pack = pack.context("the harness archived this session itself")?;
+            let pack = pack.context("the session is not in the trash")?;
             let is_complete = batch.catalog.is_complete(record, &batch.done);
             ensure!(is_complete, Refusal::Incomplete);
             let present = batch.catalog.present(record);
@@ -567,16 +561,11 @@ impl Library {
 
     /// Delete sessions in the trash for good.
     pub fn delete(&self, keys: &[String], progress: impl Fn(usize)) -> Result<Vec<Outcome>> {
-        let first = |catalog: &Catalog, key: &str| {
-            let mut needing = catalog.needing(key, None);
-            needing.retain(|key| keys.contains(key));
-            needing
-        };
+        let first = needing_among(keys);
         self.change(keys, progress, first, |batch, session, record| {
             let pack = record.pack.as_ref();
-            let pack = pack.filter(|pack| pack.shelf == Shelf::Trash);
             let pack = pack.context("move the session to the trash first")?;
-            let needing = batch.catalog.needing(&session.key, None);
+            let needing = batch.catalog.needing(&session.key);
             ensure!(batch.has_done(&needing), Refusal::Needed);
             if let Some(unreadable) = batch.catalog.unreadable.first() {
                 anyhow::bail!("a file that may depend on it cannot be read: {unreadable}");
@@ -612,7 +601,7 @@ impl Library {
                 if !target.try_exists()? {
                     break target;
                 }
-                let is_same = Pack::read(target, Shelf::Archive)
+                let is_same = Pack::read(target)
                     .is_ok_and(|pack| pack.manifest.files == files && pack.verify().is_ok());
                 if is_same {
                     return Ok(());
@@ -628,23 +617,42 @@ impl Library {
         })
     }
 
-    /// Take backups into the archive. The outcome is keyed by path.
+    /// Put backups into their harness, by way of the trash. The outcome is
+    /// keyed by path.
     pub fn import(&self, paths: &[PathBuf]) -> Result<Vec<Outcome>> {
         let _changing = self.changing.lock().unwrap();
         let _lock = self.vault.lock()?;
-        let import = |path: &Path| {
+        let admit = |path: &PathBuf| {
             let (draft, pack) = self.vault.receive(path)?;
             let harness = &pack.manifest.harness;
             let mut adapters = self.adapters.iter();
             let adapter = adapters.find(|adapter| adapter.info().id == *harness);
             let adapter = adapter.with_context(|| format!("unknown harness {harness}"))?;
             self.unpack(&pack, &**adapter)?;
-            self.vault.admit(draft, &pack)
+            self.vault.admit(draft, &pack)?;
+            Ok(session_key(Shelf::Trash, harness, &pack.manifest.session))
         };
-        let outcomes = paths
-            .iter()
-            .map(|path| Outcome::new(path.to_string_lossy().into_owned(), import(path)))
-            .collect();
+        let admitted: Vec<Result<String>> = paths.iter().map(admit).collect();
+        let keys: Vec<String> = admitted.iter().flatten().cloned().collect();
+        let restored = self.bring_back(&keys, |_| {})?;
+        let catalog = self.catalog();
+        let mut outcomes = Vec::new();
+        for (path, admitted) in paths.iter().zip(admitted) {
+            let path = path.to_string_lossy().into_owned();
+            let outcome = admitted.map(|key| {
+                let mut restored = restored.iter();
+                let outcome = restored.find(|outcome| outcome.key == key).unwrap();
+                // The backup itself is still there.
+                if let Some(pack) = catalog.records.get(&key).and_then(|it| it.pack.as_ref()) {
+                    let _ = fs::remove_file(&pack.path);
+                }
+                Outcome {
+                    key: path.clone(),
+                    ..outcome.clone()
+                }
+            });
+            outcomes.push(outcome.unwrap_or_else(|error| Outcome::new(path, Err(error))));
+        }
         self.rebuild()?;
         Ok(outcomes)
     }
@@ -660,6 +668,16 @@ impl Library {
     ) -> Result<Vec<Outcome>> {
         let _changing = self.changing.lock().unwrap();
         let _lock = self.vault.lock()?;
+        self.change_locked(keys, progress, first, action)
+    }
+
+    fn change_locked(
+        &self,
+        keys: &[String],
+        progress: impl Fn(usize),
+        first: impl Fn(&Catalog, &str) -> Vec<String>,
+        action: impl Fn(&Batch, &Session, &Record) -> Result<()>,
+    ) -> Result<Vec<Outcome>> {
         // The list may be old, and sessions may have been opened since.
         self.rebuild()?;
         let catalog = self.catalog();
@@ -688,35 +706,18 @@ impl Library {
         Ok(outcomes)
     }
 
-    pub fn pin(&self, keys: &[String], pinned: bool) -> Result<()> {
-        let catalog = self.catalog();
-        {
-            let mut state = self.state.lock().unwrap();
-            for session in catalog
-                .sessions
-                .iter()
-                .filter(|session| keys.contains(&session.key))
-            {
-                state.pin(&session.harness, &session.id, pinned);
-            }
-            state.save()?;
-        }
-        self.refresh().map(drop)
-    }
-
-    pub fn set_trash_days(&self, days: u32) -> Result<()> {
+    pub fn set_keep_days(&self, days: Option<u32>) -> Result<()> {
         let mut state = self.state.lock().unwrap();
-        state.trash_days = days;
+        state.keep_days = days;
         state.save()
     }
 
     /// Delete what has been in the trash for longer than the user wants to keep
     /// it. Returns whether something was deleted.
     fn empty_expired_trash(&self) -> bool {
-        let days = self.state.lock().unwrap().trash_days;
-        if days == 0 {
+        let Some(days) = self.state.lock().unwrap().keep_days else {
             return false;
-        }
+        };
         let oldest = files::now() - Millis::from(days) * 24 * 60 * 60 * 1000;
         let catalog = self.catalog();
         // Something that could not be read may depend on what is in the trash.
@@ -725,8 +726,8 @@ impl Library {
         }
         let packs = catalog.records.iter().filter_map(|(key, record)| {
             let pack = record.pack.as_ref()?;
-            let is_expired = pack.shelf == Shelf::Trash && pack.stored_at < oldest;
-            (is_expired && catalog.needing(key, None).is_empty()).then_some(pack)
+            let is_expired = pack.stored_at < oldest;
+            (is_expired && catalog.needing(key).is_empty()).then_some(pack)
         });
         let deleted = packs.filter(|pack| fs::remove_file(&pack.path).is_ok());
         deleted.count() > 0
@@ -742,6 +743,15 @@ struct Batch<'a> {
 impl Batch<'_> {
     fn has_done(&self, keys: &[String]) -> bool {
         keys.iter().all(|key| self.done.contains(key))
+    }
+}
+
+/// Sessions of a batch that have to go before another one of it.
+fn needing_among(keys: &[String]) -> impl Fn(&Catalog, &str) -> Vec<String> {
+    move |catalog, key| {
+        let mut needing = catalog.needing(key);
+        needing.retain(|key| keys.contains(key));
+        needing
     }
 }
 

@@ -82,7 +82,7 @@ function handleKey(event: KeyboardEvent) {
     const first = sessions.find((session) => session.key === keys[0]);
     if (first) {
       run(() =>
-        first.shelf === "trash" ? actions.askToDelete(keys) : void actions.store(keys, "trash"),
+        first.shelf === "trash" ? actions.askToDelete(keys) : void actions.discard(keys),
       );
     }
   }

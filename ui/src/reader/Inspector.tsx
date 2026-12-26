@@ -52,7 +52,7 @@ export function Inspector({ view, inert, onJump }: Props) {
         <button type="button" className="link" onClick={() => void actions.copy(session.id)}>
           {text.copyId}
         </button>
-        {!session.packed && (
+        {session.shelf === "active" && (
           <button
             type="button"
             className="link"

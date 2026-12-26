@@ -4,11 +4,11 @@ import type { Field } from "./bindings/Field";
 import type { Found } from "./bindings/Found";
 import type { HarnessInfo } from "./bindings/HarnessInfo";
 import type { Session } from "./bindings/Session";
+import type { Shelf } from "./bindings/Shelf";
 import type { Stats } from "./bindings/Stats";
 import type { ThreadView } from "./bindings/ThreadView";
 import type { Language } from "./i18n";
 
-export type Place = "active" | "pinned" | "archive" | "trash";
 export type Sort = "updated" | "created" | "size" | "prompts";
 export type Theme = "system" | "light" | "dark";
 
@@ -32,9 +32,10 @@ export interface State {
   harnesses: HarnessInfo[];
   sessions: Session[];
   stats: Stats | null;
-  trashDays: number;
+  /** Days until the trash deletes a session for good, or `null` to keep it. */
+  keepDays: number | null;
 
-  place: Place;
+  place: Shelf;
   harness: string | null;
   project: string | null;
   sort: Sort;
@@ -43,6 +44,8 @@ export interface State {
   /** Results for the query, or `null` when there is no query. */
   found: Found[] | null;
   selected: ReadonlySet<string>;
+  /** Sessions that are being moved or deleted. */
+  busy: ReadonlySet<string>;
 
   /** Key of the session being read. */
   opened: string | null;
@@ -82,7 +85,7 @@ let state: State = {
   harnesses: [],
   sessions: [],
   stats: null,
-  trashDays: 30,
+  keepDays: null,
   place: "active",
   harness: null,
   project: null,
@@ -91,6 +94,7 @@ let state: State = {
   field: null,
   found: null,
   selected: new Set(),
+  busy: new Set(),
   opened: null,
   view: null,
   direction: "side",

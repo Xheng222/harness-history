@@ -57,7 +57,7 @@ export function SettingsDialog() {
   const open = useStore((state) => state.settings);
   const theme = useStore((state) => state.theme);
   const language = useStore((state) => state.language);
-  const trashDays = useStore((state) => state.trashDays);
+  const keepDays = useStore((state) => state.keepDays);
   const problems = useStore((state) => state.stats?.problems);
   const close = () => setState({ settings: false });
 
@@ -70,11 +70,11 @@ export function SettingsDialog() {
     ["zh", "中文"],
     ["en", "English"],
   ];
-  const days: [number, string][] = [
+  const days: [number | null, string][] = [
     [7, text.days(7)],
     [30, text.days(30)],
     [90, text.days(90)],
-    [0, text.forever],
+    [null, text.forever],
   ];
   const keys: [string, string][] = [
     ["Ctrl K", text.keySearch],
@@ -104,8 +104,8 @@ export function SettingsDialog() {
       <Choice
         label={text.trashKeep}
         options={days}
-        value={trashDays}
-        onChange={(days) => void actions.setTrashDays(days)}
+        value={keepDays}
+        onChange={(days) => void actions.setKeepDays(days)}
       />
       <div className="setting">
         <span>
@@ -146,7 +146,7 @@ export function SettingsDialog() {
   );
 }
 
-function Choice<T extends string | number>(props: {
+function Choice<T extends string | number | null>(props: {
   label: string;
   options: [T, string][];
   value: T;
@@ -159,7 +159,7 @@ function Choice<T extends string | number>(props: {
       <Glide className="segments" active={String(value)}>
         {options.map(([id, name]) => (
           <button
-            key={id}
+            key={String(id)}
             type="button"
             aria-current={id === value || undefined}
             onClick={() => onChange(id)}

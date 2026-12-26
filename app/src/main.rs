@@ -19,7 +19,7 @@ use tauri::http::StatusCode;
 use tauri::http::header;
 
 /// Overrides where the app keeps its own data, for trying it out without
-/// touching the real archive.
+/// touching the real trash.
 const DATA_DIR: &str = "HARNESS_HISTORY_DATA";
 
 fn main() {
@@ -71,13 +71,12 @@ fn main() {
             commands::text,
             commands::search,
             commands::find,
-            commands::store,
+            commands::discard,
             commands::restore,
             commands::delete,
             commands::back_up,
             commands::import,
-            commands::pin,
-            commands::set_trash_days,
+            commands::set_keep_days,
             commands::export_markdown,
             commands::reveal,
             commands::open_link,

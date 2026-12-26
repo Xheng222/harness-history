@@ -25,7 +25,6 @@ use crate::index::Index;
 use crate::index::thread_key;
 use crate::pack::Pack;
 use crate::pack::Thread;
-use crate::state::State;
 use crate::vault::Shelf;
 use crate::vault::Vault;
 
@@ -38,9 +37,8 @@ pub struct Session {
     pub harness: String,
     pub id: String,
     pub shelf: Shelf,
-    /// Kept by this app and can be restored. False on the archive shelf for
-    /// sessions that the harness archived itself.
-    pub packed: bool,
+    /// The harness itself filed the session as archived.
+    pub archived: bool,
     pub title: String,
     pub preview: String,
     /// Working directory, normalized so that the same project compares equal.
@@ -65,12 +63,11 @@ pub struct Session {
     /// Size on disk of everything the session owns.
     #[ts(type = "number")]
     pub bytes: u64,
-    /// Size of the pack, for a packed session.
+    /// Size of the pack, for a session in the trash.
     #[ts(type = "number | null")]
     pub packed_bytes: Option<u64>,
     pub live: bool,
-    pub pinned: bool,
-    /// Command that continues the session. Missing for packed sessions.
+    /// Command that continues the session. Missing for one in the trash.
     pub resume: Option<String>,
 }
 
@@ -172,12 +169,7 @@ pub fn parse(adapter: &dyn Adapter, source: &Source) -> Result<hh_core::Transcri
 }
 
 impl Catalog {
-    pub fn build(
-        adapters: &[Arc<dyn Adapter>],
-        index: &Index,
-        vault: &Vault,
-        state: &State,
-    ) -> Result<Self> {
+    pub fn build(adapters: &[Arc<dyn Adapter>], index: &Index, vault: &Vault) -> Result<Self> {
         let started = Instant::now();
         let mut stats = Stats::default();
         let mut found = Vec::new();
@@ -268,7 +260,7 @@ impl Catalog {
                     };
                     order(a).cmp(&order(b))
                 });
-                (Session::of(&record, state), record)
+                (Session::of(&record), record)
             })
             .collect();
         entries.sort_by(|(a, _), (b, _)| {
@@ -300,9 +292,9 @@ impl Catalog {
     }
 
     /// Sessions that continue from the files of this one and would lose them if
-    /// it went to another shelf, or away for good. Only what the harness has
-    /// replaces such a file: other copies may be older.
-    pub fn needing(&self, key: &str, to: Option<Shelf>) -> Vec<String> {
+    /// it took the next step, into the trash or away for good. Only what the
+    /// harness has replaces such a file: other copies may be older.
+    pub fn needing(&self, key: &str) -> Vec<String> {
         let Some(record) = self.records.get(key) else {
             return Vec::new();
         };
@@ -314,7 +306,7 @@ impl Catalog {
         };
         others()
             .filter(|(_, reader)| reader.harness == record.harness)
-            .filter(|(_, reader)| to.is_none_or(|to| reader.shelf() < to))
+            .filter(|(_, reader)| record.pack.is_some() || reader.pack.is_none())
             .filter(|(_, reader)| {
                 let mut bases = reader.bases();
                 bases.any(|base| record.owns(base) && !is_in_harness(base))
@@ -364,7 +356,11 @@ impl Catalog {
 
 impl Record {
     pub fn shelf(&self) -> Shelf {
-        self.pack.as_ref().map_or(Shelf::Active, |pack| pack.shelf)
+        if self.pack.is_some() {
+            Shelf::Trash
+        } else {
+            Shelf::Active
+        }
     }
 
     /// Whether two files claim to be the main thread, as after copying a
@@ -396,7 +392,7 @@ impl Record {
 }
 
 impl Session {
-    fn of(record: &Record, state: &State) -> Self {
+    fn of(record: &Record) -> Self {
         let harness = record.harness.clone();
         let main = &record.threads[0];
         let head = &main.summary.head;
@@ -414,25 +410,17 @@ impl Session {
             .threads
             .iter()
             .filter_map(|thread| thread.summary.head.updated_at);
-        let shelf = match &record.pack {
-            Some(pack) => pack.shelf,
-            None if main.source.archived => Shelf::Archive,
-            None => Shelf::Active,
-        };
-        // The harness can have a session in its archive while another copy is in this
-        // one.
-        let place = record.shelf().name();
+        let shelf = record.shelf();
         let bytes = match &record.pack {
             Some(pack) => pack.manifest.files.iter().map(|file| file.bytes).sum(),
             None => footprint_bytes(record),
         };
         Self {
-            key: format!("{place}:{harness}:{}", record.session),
-            pinned: state.is_pinned(&harness, &record.session),
+            key: session_key(shelf, &harness, &record.session),
             harness,
             id: record.session.clone(),
             shelf,
-            packed: record.pack.is_some(),
+            archived: main.source.archived,
             title: title
                 .filter(|title| !title.is_empty())
                 .unwrap_or(main.summary.preview.clone()),
@@ -464,6 +452,10 @@ impl Session {
             live: record.pack.is_none() && record.threads.iter().any(|thread| thread.source.live),
         }
     }
+}
+
+pub fn session_key(shelf: Shelf, harness: &str, session: &str) -> String {
+    format!("{}:{harness}:{session}", shelf.name())
 }
 
 fn is_plain(id: &str) -> bool {

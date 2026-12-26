@@ -2,10 +2,11 @@ import { api } from "./api";
 import type { Field } from "./bindings/Field";
 import type { Outcome } from "./bindings/Outcome";
 import type { Session } from "./bindings/Session";
+import type { Shelf } from "./bindings/Shelf";
 import type { Snapshot } from "./bindings/Snapshot";
 import { translate } from "./i18n";
 import { scope, visibleKeys } from "./listing";
-import { type Place, type Target, type Theme, type Toast, getState, setState } from "./store";
+import { type Target, type Theme, type Toast, getState, setState } from "./store";
 
 const text = () => translate(getState().language);
 
@@ -15,10 +16,10 @@ export const findSession = (key: string | null) =>
 // Loading
 
 function show(snapshot: Snapshot) {
-  const { sessions, harnesses, stats, trash_days: trashDays } = snapshot;
+  const { sessions, harnesses, stats, keep_days: keepDays } = snapshot;
   const known = new Set(sessions.map((session) => session.key));
   const selected = new Set([...getState().selected].filter((key) => known.has(key)));
-  setState({ sessions, harnesses, stats, trashDays, selected, loaded: true });
+  setState({ sessions, harnesses, stats, keepDays, selected, loaded: true });
 }
 
 let asked = 0;
@@ -104,7 +105,7 @@ export function toggleSidebar() {
   setState(narrow.matches ? { drawer: !drawer } : { sidebar: !sidebar });
 }
 
-export function go(place: Place) {
+export function go(place: Shelf) {
   setState({ place, project: null, selected: new Set(), drawer: false });
   afterScopeChange();
 }
@@ -176,15 +177,22 @@ export const clearSelection = () => setState({ selected: new Set() });
 
 type Work = (keys: string[], onProgress: (done: number) => void) => Promise<Outcome[]>;
 
-let isBusy = false;
+let queue = Promise.resolve();
 
-/** Run a batch, then report it. `done` gets the keys it worked for. */
-async function run(keys: string[], work: Work, done: (keys: string[]) => Omit<Toast, "id" | "tone">) {
-  if (isBusy || keys.length === 0) return;
-  isBusy = true;
+/** Run a batch after those before it, then report it. `done` gets the keys it worked for. */
+function run(keys: string[], work: Work, done: (keys: string[]) => void) {
+  const { busy } = getState();
+  const idle = keys.filter((key) => !busy.has(key));
+  if (idle.length === 0) return queue;
+  setState({ busy: new Set([...busy, ...idle]) });
+  queue = queue.then(() => runNow(idle, work, done));
+  return queue;
+}
+
+async function runNow(keys: string[], work: Work, done: (keys: string[]) => void) {
   const visible = visibleKeys(getState());
   // Shown only for a batch that takes noticeable time.
-  const timer = setTimeout(() => setState({ job: { done: 0, all: keys.length } }), 250);
+  const timer = setTimeout(() => setState({ job: { done: 0, all: keys.length } }), 500);
   try {
     const outcomes = await work(keys, (done) => {
       if (getState().job) setState({ job: { done, all: keys.length } });
@@ -192,7 +200,7 @@ async function run(keys: string[], work: Work, done: (keys: string[]) => Omit<To
     const failed = outcomes.filter((outcome) => outcome.error);
     const worked = outcomes.filter((outcome) => !outcome.error).map((outcome) => outcome.key);
     await update(api.snapshot);
-    const { opened } = getState();
+    const { opened, selected, query } = getState();
     if (opened && !findSession(opened)) {
       // Go on with the nearest session that is still in the list.
       const at = visible.indexOf(opened);
@@ -201,11 +209,10 @@ async function run(keys: string[], work: Work, done: (keys: string[]) => Omit<To
       if (next) void open(next);
       else close();
     }
-    if (getState().query) void search();
-    if (worked.length > 0) {
-      clearSelection();
-      toast({ tone: "plain", ...done(worked) });
-    }
+    if (query) void search();
+    // What failed stays selected.
+    setState({ selected: new Set([...selected].filter((key) => !worked.includes(key))) });
+    if (worked.length > 0) done(worked);
     if (failed.length > 0) {
       const reasons = failed.map(({ refusal, error }) => (refusal ? text().refusal[refusal] : error));
       const detail = [...new Set(reasons)].slice(0, 3).join("\n");
@@ -215,46 +222,40 @@ async function run(keys: string[], work: Work, done: (keys: string[]) => Omit<To
     toast({ tone: "error", text: String(error) });
   } finally {
     clearTimeout(timer);
-    isBusy = false;
-    setState({ job: null });
+    const busy = new Set(getState().busy);
+    for (const key of keys) busy.delete(key);
+    setState({ job: null, busy });
   }
 }
 
-export function store(keys: string[], shelf: "archive" | "trash") {
-  const sessions = keys.flatMap((key) => findSession(key) ?? []);
-  const message = shelf === "archive" ? text().archived : text().trashed;
-  const undo = async (worked: string[]) => {
-    // Where each of them is now, by where it was.
-    const moved = (wasPacked: boolean) =>
-      sessions
-        .filter((session) => worked.includes(session.key) && session.packed === wasPacked)
-        .flatMap(({ harness, id }) =>
-          getState()
-            .sessions.filter((now) => now.packed && now.harness === harness && now.id === id)
-            .filter((now) => now.shelf === shelf)
-            .map((now) => now.key),
-        );
-    await restore(moved(false));
-    if (shelf === "trash") await store(moved(true), "archive");
-  };
-  return run(
-    keys,
-    (keys, onProgress) => api.store(keys, shelf, onProgress),
-    (worked) => ({
-      text: message(worked.length),
-      action: { label: text().undo, run: () => void undo(worked) },
-    }),
-  );
-}
+/** What the last toast about deleted sessions can undo. */
+let undoable: { toast: number; keys: string[] } = { toast: 0, keys: [] };
+
+export const discard = (keys: string[]) =>
+  run(keys, api.discard, (worked) => {
+    const inTrash = worked.map((key) => key.replace("active", "trash" satisfies Shelf));
+    // Sessions deleted one after the other are reported, and undone, together.
+    const isShown = getState().toasts.some(({ id }) => id === undoable.toast);
+    const all = isShown ? [...undoable.keys, ...inTrash] : inTrash;
+    dismiss(undoable.toast);
+    const id = toast({
+      tone: "plain",
+      text: text().trashed(all.length),
+      action: { label: text().undo, run: () => void restore(all) },
+    });
+    undoable = { toast: id, keys: all };
+  });
 
 export const restore = (keys: string[]) =>
-  run(keys, api.restore, ({ length }) => ({ text: text().restored(length) }));
+  run(keys, api.restore, ({ length }) => toast({ tone: "plain", text: text().restored(length) }));
 
 export const askToDelete = (keys: string[]) => setState({ deleting: keys });
 
 export function remove(keys: string[]) {
   setState({ deleting: null });
-  return run(keys, api.delete, ({ length }) => ({ text: text().deleted(length) }));
+  return run(keys, api.delete, ({ length }) =>
+    toast({ tone: "plain", text: text().deleted(length) }),
+  );
 }
 
 export async function backUp(keys: string[]) {
@@ -263,7 +264,7 @@ export async function backUp(keys: string[]) {
   await run(
     keys,
     (keys, onProgress) => api.backUp(keys, folder, onProgress),
-    ({ length }) => ({ text: text().backedUp(length), detail: folder }),
+    ({ length }) => toast({ tone: "plain", text: text().backedUp(length), detail: folder }),
   );
 }
 
@@ -273,15 +274,8 @@ export async function importBackups() {
   await run(
     paths,
     (paths) => api.import(paths),
-    ({ length }) => ({ text: text().imported(length) }),
+    ({ length }) => toast({ tone: "plain", text: text().imported(length) }),
   );
-}
-
-export async function pin(keys: string[], pinned: boolean) {
-  await attempt(async () => {
-    await api.pin(keys, pinned);
-    await update(api.snapshot);
-  });
 }
 
 export async function exportMarkdown(session: Session, thread: string) {
@@ -294,9 +288,9 @@ export async function exportMarkdown(session: Session, thread: string) {
   });
 }
 
-export async function setTrashDays(days: number) {
-  setState({ trashDays: days });
-  await attempt(() => api.setTrashDays(days));
+export async function setKeepDays(days: number | null) {
+  setState({ keepDays: days });
+  await attempt(() => api.setKeepDays(days));
 }
 
 // Feedback
@@ -307,6 +301,7 @@ export function toast(content: Omit<Toast, "id">) {
   const id = nextToast++;
   setState({ toasts: [...getState().toasts.slice(-2), { ...content, id }] });
   setTimeout(() => dismiss(id), content.tone === "error" ? 9000 : 6000);
+  return id;
 }
 
 export const dismiss = (id: number) =>

@@ -10,17 +10,8 @@ export function sessionMenu(keys: string[]): MenuItem[] {
   const sessions = keys.flatMap((key) => actions.findSession(key) ?? []);
   const [first] = sessions;
   if (!first) return [];
-  const isPinned = sessions.every((session) => session.pinned);
-  const inTrash = first.shelf === "trash";
   const items: MenuItem[] = [];
 
-  if (!inTrash) {
-    items.push({
-      label: isPinned ? text.doUnpin : text.doPin,
-      icon: Icon.star,
-      run: () => void actions.pin(keys, !isPinned),
-    });
-  }
   if (sessions.length === 1) {
     const { resume, project } = first;
     if (resume) {
@@ -34,55 +25,48 @@ export function sessionMenu(keys: string[]): MenuItem[] {
         run: () => void actions.copy(command),
       });
     }
-    items.push({
-      label: text.copyId,
-      icon: Icon.copy,
-      run: () => void actions.copy(first.id),
-    });
-    items.push({
-      label: text.doExport,
-      icon: Icon.file,
-      divided: true,
-      run: () => void actions.exportMarkdown(first, first.id),
-    });
+    items.push(
+      {
+        label: text.copyId,
+        icon: Icon.copy,
+        run: () => void actions.copy(first.id),
+      },
+      {
+        label: text.doExport,
+        icon: Icon.file,
+        divided: true,
+        run: () => void actions.exportMarkdown(first, first.id),
+      },
+    );
   }
   items.push({
     label: text.doBackUp,
     icon: Icon.folder,
-    divided: sessions.length > 1 && !inTrash,
     run: () => void actions.backUp(keys),
   });
-
-  if (first.shelf === "active") {
+  if (first.shelf === "trash") {
+    items.push(
+      {
+        label: text.doRestore,
+        icon: Icon.restore,
+        divided: true,
+        run: () => void actions.restore(keys),
+      },
+      {
+        label: text.doDelete,
+        icon: Icon.trash,
+        danger: true,
+        run: () => actions.askToDelete(keys),
+      },
+    );
+  } else {
     items.push({
-      label: text.doArchive,
-      icon: Icon.archive,
+      label: text.doTrash,
+      icon: Icon.trash,
+      danger: true,
       divided: true,
-      run: () => void actions.store(keys, "archive"),
-    });
-  } else if (first.packed) {
-    items.push({
-      label: text.doRestore,
-      icon: Icon.restore,
-      divided: true,
-      run: () => void actions.restore(keys),
+      run: () => void actions.discard(keys),
     });
   }
-  items.push(
-    inTrash
-      ? {
-          label: text.doDelete,
-          icon: Icon.trash,
-          danger: true,
-          run: () => actions.askToDelete(keys),
-        }
-      : {
-          label: text.doTrash,
-          icon: Icon.trash,
-          danger: true,
-          divided: first.shelf === "archive" && !first.packed,
-          run: () => void actions.store(keys, "trash"),
-        },
-  );
   return items;
 }

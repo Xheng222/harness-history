@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "harness-history"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hh-claude",
@@ -1446,7 +1446,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hh-claude"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "hh-codex"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs 6.0.0",
  "hh-core",
@@ -1476,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "hh-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1495,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "hh-library"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hh-claude",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "hh-probe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hh-claude",
@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "hh-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hh-core",
  "pulldown-cmark",

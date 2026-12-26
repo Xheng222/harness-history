@@ -12,10 +12,9 @@ export type Session = {
  */
 key: string, harness: string, id: string, shelf: Shelf, 
 /**
- * Kept by this app and can be restored. False on the archive shelf for
- * sessions that the harness archived itself.
+ * The harness itself filed the session as archived.
  */
-packed: boolean, title: string, preview: string, 
+archived: boolean, title: string, preview: string, 
 /**
  * Working directory, normalized so that the same project compares equal.
  */
@@ -29,10 +28,10 @@ usage: Usage, cost_usd: number | null,
  */
 bytes: number, 
 /**
- * Size of the pack, for a packed session.
+ * Size of the pack, for a session in the trash.
  */
-packed_bytes: number | null, live: boolean, pinned: boolean, 
+packed_bytes: number | null, live: boolean, 
 /**
- * Command that continues the session. Missing for packed sessions.
+ * Command that continues the session. Missing for one in the trash.
  */
 resume: string | null, };

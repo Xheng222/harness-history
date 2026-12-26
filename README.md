@@ -26,11 +26,15 @@ disk. It supports Claude Code and Codex.
 
 | Action | Effect |
 | --- | --- |
-| Archive | Packs the session into one compressed file and removes it from the harness |
-| Delete | The same into the trash, which is emptied after 30 days by default |
+| Delete | Packs the session into one compressed file in the trash and removes it from the harness |
 | Restore | Puts every file back where it was, byte for byte |
-| Back up, import | Writes the same pack into any folder, and takes it back, also on another computer |
+| Delete permanently | Removes a session from the trash |
+| Back up, import | Writes the same pack into any folder, and puts it into its harness, also on another computer |
 | Export | Writes the conversation as Markdown |
+
+The trash is also the place to keep old sessions out of the way: they take a fraction of the space
+there and can still be read and searched. Nothing in it is deleted, unless the settings tell after
+how many days.
 
 A session leaves its harness only after its pack was read back and compared. Sessions that are
 in use, or that a fork still depends on, are refused; a fork is backed up and restored together
@@ -39,7 +43,7 @@ in `.harness-history` inside the harness home, and a move that was interrupted i
 finished at the next start.
 
 Claude Code deletes sessions by itself when they were not used for 30 days
-(`cleanupPeriodDays` in its settings). An archived session is safe from that. An old session
+(`cleanupPeriodDays` in its settings). A session in the trash is safe from that. An old session
 that is restored counts as used on that day, so that it is not deleted right away.
 
 ## Shortcuts
@@ -59,8 +63,8 @@ that is restored counts as used on that day, so that it is not deleted right awa
 
 | Path on Windows | Content |
 | --- | --- |
-| `%APPDATA%\dev.harness-history.app\vault` | Archive and trash, one `.tar.zst` per session |
-| `%APPDATA%\dev.harness-history.app\state.json` | Pinned sessions and settings |
+| `%APPDATA%\dev.harness-history.app\vault` | The trash, one `.tar.zst` per session |
+| `%APPDATA%\dev.harness-history.app\state.json` | Settings of the trash |
 | `%LOCALAPPDATA%\dev.harness-history.app\index` | Search index, rebuilt when missing |
 
 Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or

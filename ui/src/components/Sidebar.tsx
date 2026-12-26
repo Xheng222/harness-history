@@ -1,17 +1,16 @@
 import { useLayoutEffect, useRef } from "react";
 
 import { filter, go, refresh } from "../actions";
+import type { Shelf } from "../bindings/Shelf";
 import { baseName, folderName } from "../format";
 import { useText } from "../i18n";
 import { HarnessMark, Icon } from "../icons";
-import { isIn, projects } from "../listing";
-import { type Place, setState, useStore } from "../store";
+import { projects } from "../listing";
+import { setState, useStore } from "../store";
 import { IconButton } from "./Button";
 
-const PLACES: { place: Place; label: "all" | "pinned" | "archive" | "trash"; icon: typeof Icon.star }[] = [
+const PLACES: { place: Shelf; label: "all" | "trash"; icon: typeof Icon.trash }[] = [
   { place: "active", label: "all", icon: Icon.sessions },
-  { place: "pinned", label: "pinned", icon: Icon.star },
-  { place: "archive", label: "archive", icon: Icon.archive },
   { place: "trash", label: "trash", icon: Icon.trash },
 ];
 
@@ -44,7 +43,7 @@ export function Sidebar() {
           >
             <Glyph />
             <span>{text[label]}</span>
-            <small>{sessions.filter((session) => isIn(session, id)).length || ""}</small>
+            <small>{sessions.filter((session) => session.shelf === id).length || ""}</small>
           </button>
         ))}
       </Glide>
