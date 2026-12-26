@@ -1,0 +1,30 @@
+[package]
+name = "harness-history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-claude.workspace = true
+hh-codex.workspace = true
+hh-core.workspace = true
+hh-library.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+# The version that Tauri uses.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
