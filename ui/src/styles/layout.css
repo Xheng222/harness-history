@@ -23,6 +23,10 @@
   touch-action: none;
 }
 
+.app:not([data-sidebar]) .list > .resizer {
+  display: none;
+}
+
 .resizer::before {
   content: "";
   position: absolute;

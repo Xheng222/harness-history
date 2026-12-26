@@ -37,7 +37,10 @@ export function VirtualList<T extends { id: string }>({ rows, height, render, re
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const measure = () => setView({ top: element.scrollTop, height: element.clientHeight });
+    const measure = () => {
+      const { scrollTop: top, clientHeight: height } = element;
+      setView((view) => (view.top === top && view.height === height ? view : { top, height }));
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     element.addEventListener("scroll", measure, { passive: true });

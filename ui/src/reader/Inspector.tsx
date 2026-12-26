@@ -11,12 +11,11 @@ import { useStore } from "../store";
 
 interface Props {
   view: ThreadView;
-  inert: boolean;
   onJump: (item: number) => void;
 }
 
 /** Facts about the session, its sub agents and the files it changed. */
-export function Inspector({ view, inert, onJump }: Props) {
+export function Inspector({ view, onJump }: Props) {
   const text = useText();
   const language = useStore((state) => state.language);
   const session = useStore((state) => state.sessions.find((session) => session.key === view.key));
@@ -35,7 +34,7 @@ export function Inspector({ view, inert, onJump }: Props) {
     [text.cost, head.cost_usd !== null && `$${head.cost_usd.toFixed(2)}`],
   ];
   return (
-    <aside className="inspector scroller" inert={inert}>
+    <aside className="inspector scroller">
       <h3>{text.overview}</h3>
       <dl>
         {facts.map(

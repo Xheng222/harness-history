@@ -68,15 +68,16 @@ function readerMenu(target: Element): MenuItem[] {
     }
   }
 
-  const url = target.closest("a")?.getAttribute("href");
-  if (url && !url.startsWith("#")) {
+  const link = target.closest("a");
+  const url = link && actions.address(link);
+  if (url) {
     items.push(
       {
         label: text.openLink,
         icon: Icon.globe,
-        run: () => void actions.attempt(() => api.openLink(decodeURI(url))),
+        run: () => void actions.attempt(() => api.openLink(url)),
       },
-      { label: text.copyLink, icon: Icon.copy, run: () => void actions.copy(decodeURI(url)) },
+      { label: text.copyLink, icon: Icon.copy, run: () => void actions.copy(url) },
     );
   }
 

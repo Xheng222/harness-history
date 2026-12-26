@@ -200,12 +200,13 @@ async function runNow(keys: string[], work: Work, done: (keys: string[]) => void
     const failed = outcomes.filter((outcome) => outcome.error);
     const worked = outcomes.filter((outcome) => !outcome.error).map((outcome) => outcome.key);
     await update(api.snapshot);
-    const { opened, selected, query } = getState();
+    const { opened, selected, query, busy } = getState();
     if (opened && !findSession(opened)) {
       // Go on with the nearest session that is still in the list.
       const at = visible.indexOf(opened);
       const near = [...visible.slice(at + 1), ...visible.slice(0, Math.max(at, 0)).reverse()];
-      const next = near.find((key) => visibleKeys(getState()).includes(key));
+      const left = visibleKeys(getState()).filter((key) => !busy.has(key));
+      const next = near.find((key) => left.includes(key));
       if (next) void open(next);
       else close();
     }
@@ -236,7 +237,8 @@ export const discard = (keys: string[]) =>
     const inTrash = worked.map((key) => key.replace("active", "trash" satisfies Shelf));
     // Sessions deleted one after the other are reported, and undone, together.
     const isShown = getState().toasts.some(({ id }) => id === undoable.toast);
-    const all = isShown ? [...undoable.keys, ...inTrash] : inTrash;
+    const before = isShown ? undoable.keys.filter(findSession) : [];
+    const all = [...new Set([...before, ...inTrash])];
     dismiss(undoable.toast);
     const id = toast({
       tone: "plain",
@@ -289,8 +291,14 @@ export async function exportMarkdown(session: Session, thread: string) {
 }
 
 export async function setKeepDays(days: number | null) {
+  const before = getState().keepDays;
   setState({ keepDays: days });
-  await attempt(() => api.setKeepDays(days));
+  await attempt(() =>
+    api.setKeepDays(days).catch((error) => {
+      setState({ keepDays: before });
+      throw error;
+    }),
+  );
 }
 
 // Feedback
@@ -306,6 +314,18 @@ export function toast(content: Omit<Toast, "id">) {
 
 export const dismiss = (id: number) =>
   setState({ toasts: getState().toasts.filter((toast) => toast.id !== id) });
+
+/** Where a link leads. Paths are written like web addresses and have to be decoded. */
+export function address(link: Element) {
+  const href = link.getAttribute("href") ?? "";
+  if (href.startsWith("#")) return "";
+  if (/^(https?|mailto):/i.test(href)) return href;
+  try {
+    return decodeURI(href);
+  } catch {
+    return href;
+  }
+}
 
 export async function copy(content: string) {
   await navigator.clipboard.writeText(content);

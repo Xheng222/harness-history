@@ -59,9 +59,9 @@ export function Reader() {
           onPrompt={setPrompt}
           onTop={setAtTop}
         />
-        <div className="inspector-slot" data-open={details || undefined}>
+        <div className="inspector-slot" data-open={details || undefined} inert={!details}>
           <Resizer panel="inspector" side="right" />
-          <Inspector view={view} inert={!details} onJump={(item) => thread.current?.reveal(item)} />
+          <Inspector view={view} onJump={(item) => thread.current?.reveal(item)} />
         </div>
       </div>
       <Resizer panel="list" side="left" />

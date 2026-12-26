@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Virtualizer, type VirtualizerHandle } from "virtua";
 
-import { attempt, copy } from "../actions";
+import { address, attempt, copy } from "../actions";
 import { api } from "../api";
 import type { ThreadView } from "../bindings/ThreadView";
 import { setState, useStore } from "../store";
@@ -208,10 +208,8 @@ function followLink(event: React.MouseEvent) {
   const link = target.closest("a");
   if (link) {
     event.preventDefault();
-    const url = link.getAttribute("href");
-    if (url && !url.startsWith("#")) {
-      void attempt(() => api.openLink(decodeURI(url)));
-    }
+    const url = address(link);
+    if (url) void attempt(() => api.openLink(url));
     return;
   }
   const figure = target.closest("figure.code");

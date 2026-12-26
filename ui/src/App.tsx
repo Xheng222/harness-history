@@ -84,7 +84,7 @@ function handleKey(event: KeyboardEvent) {
     if (drawer) setState({ drawer: false });
     else if (selected.size > 0) actions.clearSelection();
     else if (finding !== null) setState({ finding: null });
-  } else if (key === "Delete") {
+  } else if (key === "Delete" && !event.repeat) {
     const keys = selected.size > 0 ? [...selected] : opened ? [opened] : [];
     const first = sessions.find((session) => session.key === keys[0]);
     if (first) {
