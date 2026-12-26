@@ -1,0 +1,157 @@
+# Architecture
+
+```text
+  ~/.claude      ~/.codex
+      │              │
+ crates/claude  crates/codex      implement Adapter from crates/core
+      └──────┬───────┘
+      crates/library ── crates/render
+             │  commands, events, image:
+            app                   Tauri window
+             │
+             ui                   React page
+```
+
+Dependencies point to `crates/core` only: an adapter knows neither the library nor the other
+adapter, and the library knows harnesses only as `dyn Adapter`. The list of adapters is in
+`app/src/main.rs`.
+
+Everything that needs a decision happens in Rust. The page shows views that are already grouped,
+counted and rendered, and sends back keys.
+
+## Adapters
+
+An adapter answers which threads are on disk (`discover`), what one of them says (`load`, `detail`,
+`blob`), which files belong to a session (`footprint`), and which sessions are open right now
+(`live`). It never changes a session file.
+
+Words used throughout the code:
+
+| Word | Meaning |
+| --- | --- |
+| Harness | Claude Code, Codex |
+| Thread | One conversation in its own file, of the user or of a sub agent |
+| Session | A main thread with all sub agents below it. The unit that is listed and moved |
+| Base | A thread of another session that this one continues from, such as after a fork |
+| Item | One step of a thread: prompt, reply, thinking, tool call, notice |
+| Span | Position of a record in the thread file |
+| Shelf | `active` in the harness, `archive`, `trash` |
+| Pack | A session in one `.tar.zst` file |
+
+`load` keeps the conversation and one line per tool call. The input and output of a call stay in the
+file and are read through the spans of the item when it is opened. This keeps a thread of hundreds
+of megabytes small in memory and quick to show.
+
+The formats of the harnesses are described in [claude-code.md](claude-code.md) and
+[codex.md](codex.md).
+
+## Listing
+
+`Library::refresh` builds a new `Catalog` and replaces the old one as a whole:
+
+1. Each adapter lists its threads with size and time. This reads no thread.
+2. A thread is looked up in the index by `harness:id:bytes:modified`. Only new and changed ones are
+   parsed, in parallel, largest first.
+3. Threads are grouped into sessions. The packs of the vault are added from their manifests.
+
+The watcher starts a refresh when a harness writes, after 400 ms of quiet and at the latest after
+1.5 s. Both grow with the time a refresh takes, so that a huge session in use does not keep the disk
+busy. The page is told only when the list really changed.
+
+A thread or pack that cannot be read never stops a refresh. It is reported in `Stats::problems`, and
+parser panics are caught at this point.
+
+## Reading
+
+`Library::thread` parses a thread again and returns a `ThreadView`: rendered items, and `sections`
+that fold the work between two messages into one row. The last four parsed threads are kept, because
+every detail and image needs the spans of its thread.
+
+- HTML is made in `crates/render` only and escapes everything it does not produce itself. The page
+  inserts it as it is, and the content security policy forbids scripts from anywhere else.
+- Detail blocks are cut at 200 KB until the reader asks for all of it.
+- Images are served through the `image:` scheme as bytes and never pass through JSON.
+- A packed session is unpacked into the cache and read by the same adapter over that folder
+  (`Adapter::at`).
+
+## Searching
+
+The index holds one file per thread with all its text and a table that maps positions to items. A
+search reads these files in parallel and scans them for each word; all words have to occur in one
+item. There is no inverted index: scanning is fast enough for hundreds of megabytes of history and
+finds parts of words in any language.
+
+Tool input and output are included up to 64 KB each.
+
+## Keeping
+
+The rule behind everything here: **at every moment a complete copy of the session exists, either in
+the harness or in the vault.** Nothing is overwritten, and a failure in the middle is undone or
+finished at the next start.
+
+Moving out of a harness (`Vault::store`):
+
+1. Write the pack under a temporary name, unpack it again, compare the hash of every file, and let
+   the adapter confirm that the files are one session.
+2. Rename the original files into `.harness-history/leaving` inside the harness home. A file that is
+   in use fails here, and all are put back.
+3. Open each of them without sharing and check that it is what was packed.
+4. Give the pack its name.
+5. Mark the originals as done and delete them.
+
+Moving back (`transit::arrive`) unpacks into `.harness-history/arriving`, compares with what is there
+already, and renames the files into place, the main thread last.
+
+`transit::recover` runs at the start. Files in `leaving` are deleted only when they are marked as
+done or their pack holds all of them; otherwise they return to the harness.
+
+Things that follow from the rule and are easy to break:
+
+- `disk::move_new` never replaces a file. Use it instead of `fs::rename` wherever the target could
+  exist.
+- `disk::entries` treats a folder that cannot be read as an error. An empty answer would mean that
+  nothing is there.
+- Paths from a manifest are untrusted. They are checked when it is read, links are refused, and a
+  pack has to hold exactly the files that the adapter assigns to the session.
+- A session that others continue from stays, or goes together with them (`Catalog::needing`,
+  `Catalog::bases`). Batches are ordered by `in_order`.
+- Nothing is deleted for good while any file in the vault is unreadable, since it may depend on what
+  would be deleted.
+- `changing` orders changes within the app, the `lock` file in the vault between processes.
+
+A session that is left alone on purpose returns a `Refusal`. The page has a sentence for each of
+them; every other error is shown as it is.
+
+## Data of the app
+
+| | Content | When it is lost |
+| --- | --- | --- |
+| `vault/` | Packs in `archive/` and `trash/` | Archived sessions are gone |
+| `state.json` | Pinned sessions, days until the trash is emptied | Defaults. While it is there but unreadable, the trash is kept |
+| `index/` in the cache | Summaries, search text, unpacked sessions | Rebuilt |
+
+A pack is a tar in zstd: `manifest.json`, then the files below `home/` with the paths they had in the
+harness home. The manifest names the harness, the session, the threads with their summaries, and
+each file with size and time.
+
+## Page
+
+- `store.ts` holds one state object outside of React. Everything that needs a command goes through
+  `actions.ts`. Answers can arrive in another order than they were asked for, so each kind of request
+  has a ticket and late answers are dropped.
+- `bindings/` is generated from the Rust types by `cargo test`.
+- `VirtualList` draws the session list. Its rows have known heights and are placed by transform, so
+  that they glide when others leave. The thread uses `virtua`, which measures its rows.
+- What the reader opened in a thread lives in `reading.ts`, because rows are unmounted when they
+  leave the screen.
+- Search words are marked with the CSS Custom Highlight API, which leaves the document alone.
+- Colors, times and curves are variables in `styles/base.css`. Movement uses `transform` and
+  `opacity`. What opens and closes is wrapped in `Collapse`.
+
+## Window
+
+- One instance runs at a time. The window stays hidden until the page has painted.
+- `recovery.rs` restarts the app when the browser process of WebView2 dies, and reloads the page when
+  only its renderer dies. Overlay tools cause such crashes.
+- Commands run off the main thread and turn a panic into an error, so the page always gets an
+  answer. This needs unwinding: do not set `panic = "abort"`.

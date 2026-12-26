@@ -94,19 +94,11 @@ app              Tauri shell and its commands
 ui               React page
 ```
 
-An adapter answers three questions about a harness: which threads are on disk (`discover`), what
-one of them says (`load`, `detail`, `blob`), and which files belong to a session (`footprint`).
-It never changes a session file. Everything else is written once on top of it, so a new harness
-is one crate that implements `Adapter`, one line in `app/src/main.rs` and a mark in
-`ui/src/icons.tsx`.
+An adapter tells which threads a harness has on disk, what they say, and which files belong to a
+session. Everything else is written once on top of it, so a new harness is one crate.
 
-`load` keeps only what the conversation shows, plus the position of each record in its file.
-The input and output of a call are read from there when it is opened, which keeps a session of
-many megabytes small in memory.
-
-`hh-probe` checks an adapter while it is written:
-
-```sh
-cargo run --profile quick -p hh-probe -- claude check   # load every thread and every detail
-cargo run --profile quick -p hh-probe -- claude bench
-```
+- [Architecture](docs/architecture.md): how the parts work together, and what must hold when
+  sessions are moved
+- [Maintenance](docs/maintenance.md): commands, trying things out safely, format changes, new
+  harnesses, releases
+- Formats on disk: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md)

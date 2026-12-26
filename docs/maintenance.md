@@ -1,0 +1,156 @@
+# Maintenance
+
+How the app works is described in [architecture.md](architecture.md).
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `bun install` | Dependencies of the page and the Tauri command line |
+| `bun run dev` | App with hot reload of the page; Rust changes restart it |
+| `bun run build` | Release build and installer in `target/release/bundle` |
+| `cargo test --workspace` | All tests, and the types in `ui/src/bindings` |
+| `cargo clippy --workspace --all-targets` | Lints |
+| `cargo +nightly fmt` | Formatting. `rustfmt.toml` uses options that only nightly has |
+| `bun run check` in `ui` | Type check of the page |
+
+Nightly Rust is used for formatting only. Everything is built with stable.
+
+Before a commit the tests, clippy, `cargo +nightly fmt --check` and the type check pass, and changes
+of `ui/src/bindings` are part of it.
+
+`format_strings` can break a long string inside of an escape such as `\n`, which changes the string
+without an error. After formatting, look at the strings in the diff.
+
+## Trying it out
+
+The app moves and deletes real history. Run it on copies whenever something other than reading is
+tried out:
+
+```sh
+export CLAUDE_CONFIG_DIR=/path/to/copy/claude
+export CODEX_HOME=/path/to/copy/codex
+export HARNESS_HISTORY_DATA=/path/to/data      # vault, state, index
+target/quick/harness-history.exe
+```
+
+- A copy of a Claude home needs `projects`, and for complete sessions `file-history`, `tasks` and
+  `session-env`. Copy times with the files (`cp -p`), since they decide about retention.
+- `crates/codex/tests/fixtures/home` is a small invented Codex home.
+- Only one instance runs at a time. A second start brings the first one to the front.
+
+A build that behaves like the release but is compiled in seconds, with the page inside:
+
+```sh
+cd ui && bun run build && cd ..
+cargo build --profile quick -p harness-history --features tauri/custom-protocol
+```
+
+Without `tauri/custom-protocol` the executable looks for the Vite server and shows an empty window.
+
+To drive the page from a script or to measure it, start the app with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and a
+`WEBVIEW2_USER_DATA_FOLDER` of its own, and connect any client of the Chrome DevTools Protocol.
+
+## When a harness changes its format
+
+Signs are missing titles or messages, calls that stay pending, sub agents listed as sessions, or
+threads under "Could not be read" in the settings.
+
+1. Check the adapter against real history. This only reads:
+
+   ```sh
+   cargo run --profile quick -p hh-probe -- claude check            # every thread, every detail
+   cargo run --profile quick -p hh-probe -- claude show <thread>    # items, one per line
+   cargo run --profile quick -p hh-probe -- claude detail <thread> <item>
+   cargo run --profile quick -p hh-probe -- claude files <session>  # what would be moved
+   ```
+
+2. Write a test with an invented record of the new shape. Real history never goes into the
+   repository.
+3. Change the adapter. Keep reading the old shape, since old sessions stay on disk.
+4. Raise `revision` in `HarnessInfo`, or indexed threads keep their old summary and text.
+5. Update [claude-code.md](claude-code.md) or [codex.md](codex.md) in the same commit.
+
+New files of a session on disk belong into `footprint`. When one is missing there, archiving leaves it
+behind. When something shared is in there, archiving takes it away from other sessions.
+
+## Adding a harness
+
+1. A crate that implements `Adapter`, with tests over invented history.
+2. The crate in `[workspace.dependencies]`, in `adapters()` of `app/src/main.rs`, and in
+   `crates/probe`.
+3. Its mark in `marks` of `ui/src/icons.tsx`, and the color in `ui/src/styles/base.css`.
+4. A format document next to the others.
+
+What an adapter has to get right beyond the text of its threads:
+
+- `discover` runs on every refresh and must not read whole threads.
+- `live` fails when it cannot tell. A wrong "no" lets a session be moved while it is written.
+- `base` names a thread of another session whose file is needed.
+- `footprint` gives the same answer after a session was unpacked into an empty home. Restoring and
+  importing check this.
+
+## Numbers to raise
+
+| Number | When | Effect |
+| --- | --- | --- |
+| `revision` in `HarnessInfo` | `load` gives another result for the same file | Threads of this harness are indexed again |
+| `VERSION` in `crates/library/src/index.rs` | The layout of the index changes | The index is rebuilt |
+| `FORMAT` in `crates/library/src/pack.rs` | The layout of packs changes | Older apps refuse the pack. Existing packs still have to be read |
+| `version` in `Cargo.toml` | Release | Version of the app and its installer |
+
+`Source`, `Summary` and `Head` are part of the manifest of every pack. New fields need
+`#[serde(default)]`, and existing ones keep their names.
+
+## Changing the page
+
+- A new command is a method of `Library`, a function in `app/src/commands.rs`, its name in
+  `generate_handler!`, and an entry in `ui/src/api.ts`. Its types derive `TS` with
+  `#[ts(export)]`.
+- Texts are in `ui/src/i18n.ts` in Chinese and English. The type check finds a missing one.
+- Look at a change in light and dark, in a narrow window, and with long titles and paths.
+- A thread can have tens of thousands of items. Work per item belongs to Rust, or to the rows that
+  are on screen.
+
+## Speed
+
+`hh-probe <harness> bench` times discovery, indexing, and the largest thread. For the page, record
+frames over the protocol above while a large thread scrolls.
+
+Orders of magnitude for 900 MB of Claude Code history in 120 threads, on a desktop with a fast SSD:
+
+| | |
+| --- | --- |
+| First index | 0.3 s |
+| Refresh without changes | 15 ms |
+| Open the largest thread | 0.1 s, 0.25 s until it is on screen |
+| Search everything | 0.1 s |
+| Scrolling | below 16 ms per frame |
+| Memory of the app process | 85 MB |
+
+## Release
+
+1. Raise `version` in `Cargo.toml` and run the checks above.
+2. `bun run build`. The installer is per user and needs no administrator.
+3. Start `target/release/harness-history.exe` on copies: archive all sessions, restore them, and
+   compare the files. Only the times of old files may differ, see `Adapter::retention`.
+4. Start it on real history and read, search and scroll.
+
+`webview2-com` in `app/Cargo.toml` has to be the version that Tauri depends on, or the types of the
+handler do not match. Check it with `cargo tree -i webview2-com` after an update of Tauri.
+
+`app/icons/icon.svg` is the source of the app icon. `bun --bun tauri icon` makes the other files from
+it, and more sizes than the app needs. They are inputs of the build.
+
+## Problems and their causes
+
+| What happens | Cause |
+| --- | --- |
+| The window restarts by itself | WebView2 crashed. `RTSSHooks64.dll` of RivaTuner in the crash report is a known cause |
+| "is in use" when a session is archived | A program has one of its files open, often a harness or an editor |
+| A session is shown but cannot be moved | Two files have its id, usually after a project folder was copied |
+| The trash is not emptied | A file in the vault or a thread cannot be read. The settings name it |
+| `.harness-history` in a harness home | A move was interrupted. The next start finishes or undoes it |
+| New Codex titles appear late | Its database is read without the write ahead log, so that nothing is written there |
+| `linker stdout` warning in a debug build | Harmless output of the MSVC linker |
