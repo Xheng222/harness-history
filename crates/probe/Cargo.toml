@@ -1,0 +1,16 @@
+[package]
+name = "hh-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-claude.workspace = true
+hh-codex.workspace = true
+hh-core.workspace = true
+anyhow.workspace = true
+rayon.workspace = true
