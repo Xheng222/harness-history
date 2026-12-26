@@ -1,0 +1,403 @@
+.prose {
+  font-size: 14.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: auto;
+}
+
+.bubble .prose {
+  line-height: 1.62;
+}
+
+.prose > * + * {
+  margin-top: 0.75em;
+}
+
+.prose :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 1.5em;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose h1 {
+  font-size: 1.32em;
+}
+
+.prose h2 {
+  font-size: 1.18em;
+}
+
+.prose h3 {
+  font-size: 1.05em;
+}
+
+.prose :is(h4, h5, h6) {
+  font-size: 1em;
+}
+
+.prose :is(h1, h2, h3, h4) + * {
+  margin-top: 0.5em;
+}
+
+.prose strong {
+  font-weight: 600;
+}
+
+.prose :is(ul, ol) {
+  padding-left: 1.55em;
+}
+
+.prose ul {
+  list-style: disc;
+}
+
+.prose ol {
+  list-style: decimal;
+}
+
+.prose li {
+  padding-left: 0.2em;
+}
+
+.prose li::marker {
+  color: var(--text-3);
+}
+
+.prose li + li,
+.prose li > :is(ul, ol) {
+  margin-top: 0.28em;
+}
+
+.prose li > p + * {
+  margin-top: 0.5em;
+}
+
+.prose li:has(> input) {
+  list-style: none;
+  margin-left: -1.4em;
+}
+
+.prose li > input {
+  margin-right: 0.5em;
+  vertical-align: -1px;
+  accent-color: var(--text-2);
+}
+
+.prose a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: text-decoration-color var(--fast);
+}
+
+.prose a:hover {
+  text-decoration-color: currentColor;
+}
+
+.prose blockquote {
+  margin-inline: 0;
+  padding-left: 1em;
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-2);
+}
+
+.prose blockquote > * + * {
+  margin-top: 0.6em;
+}
+
+.prose hr {
+  margin-block: 1.6em;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.prose :not(pre) > code {
+  padding: 0.14em 0.38em;
+  border-radius: 5px;
+  background: var(--hover);
+  font: var(--mono-weight) 0.88em/1 var(--mono);
+}
+
+.bubble :not(pre) > code {
+  background: var(--press);
+}
+
+.prose .table {
+  overflow-x: auto;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+  line-height: 1.55;
+}
+
+.prose :is(th, td) {
+  min-width: 64px;
+  padding: 7px 13px;
+  text-align: left;
+  vertical-align: top;
+  /* Lets long words widen a column, unlike `anywhere`. */
+  overflow-wrap: break-word;
+}
+
+.prose th {
+  color: var(--text-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.prose tr {
+  border-top: 1px solid var(--line);
+}
+
+.prose thead tr {
+  border-top: 0;
+}
+
+.prose figure.code {
+  position: relative;
+  border-radius: 10px;
+  background: var(--code);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.bubble .prose figure.code {
+  background: var(--ground);
+}
+
+/* The label copies the block. */
+.prose figure.code::before {
+  content: attr(data-lang);
+  display: block;
+  padding: 7px 14px 0;
+  color: var(--text-3);
+  font: 11.5px/1.6 var(--sans);
+  cursor: copy;
+}
+
+.prose figure.code:not([data-lang])::before,
+.prose figure.code[data-lang=""]::before {
+  content: "";
+  padding-top: 11px;
+  line-height: 0;
+}
+
+.prose pre {
+  margin: 0;
+  padding: 5px 14px 12px;
+  overflow-x: auto;
+  font: var(--mono-weight) 12.5px/1.65 var(--mono);
+}
+
+.prose pre code {
+  font: inherit;
+}
+
+.prose pre::-webkit-scrollbar,
+.prose .table::-webkit-scrollbar {
+  height: 10px;
+}
+
+.prose pre::-webkit-scrollbar-thumb,
+.prose .table::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 5px;
+  background: var(--line-strong) content-box;
+}
+
+/* Code */
+
+:root {
+  --k: oklch(48% 0.13 300);
+  --s: oklch(47% 0.1 145);
+  --n: oklch(52% 0.13 50);
+  --f: oklch(47% 0.12 255);
+  --t: oklch(47% 0.09 200);
+  --a: oklch(50% 0.1 75);
+}
+
+:root[data-theme="dark"] {
+  --k: oklch(77% 0.1 305);
+  --s: oklch(78% 0.09 145);
+  --n: oklch(79% 0.1 60);
+  --f: oklch(77% 0.09 250);
+  --t: oklch(80% 0.075 195);
+  --a: oklch(80% 0.08 85);
+}
+
+code i {
+  font-style: normal;
+}
+
+code i.k {
+  color: var(--k);
+}
+
+code i.s {
+  color: var(--s);
+}
+
+code i.c {
+  color: var(--text-3);
+}
+
+code i.n {
+  color: var(--n);
+}
+
+code i.f {
+  color: var(--f);
+}
+
+code i.t {
+  color: var(--t);
+}
+
+code i.a {
+  color: var(--a);
+}
+
+code i.e {
+  color: var(--bad);
+}
+
+/* Terminal colors */
+
+:root {
+  --a0: oklch(35% 0 0);
+  --a1: oklch(53% 0.18 27);
+  --a2: oklch(50% 0.13 148);
+  --a3: oklch(54% 0.11 80);
+  --a4: oklch(50% 0.15 258);
+  --a5: oklch(50% 0.16 320);
+  --a6: oklch(52% 0.09 205);
+  --a7: oklch(55% 0 0);
+}
+
+:root[data-theme="dark"] {
+  --a0: oklch(50% 0 0);
+  --a1: oklch(71% 0.16 25);
+  --a2: oklch(77% 0.14 148);
+  --a3: oklch(82% 0.11 88);
+  --a4: oklch(72% 0.12 255);
+  --a5: oklch(74% 0.13 320);
+  --a6: oklch(79% 0.09 200);
+  --a7: oklch(85% 0 0);
+}
+
+i:is(.a0, .a8) {
+  color: var(--a0);
+}
+
+i:is(.a1, .a9) {
+  color: var(--a1);
+}
+
+i:is(.a2, .a10) {
+  color: var(--a2);
+}
+
+i:is(.a3, .a11) {
+  color: var(--a3);
+}
+
+i:is(.a4, .a12) {
+  color: var(--a4);
+}
+
+i:is(.a5, .a13) {
+  color: var(--a5);
+}
+
+i:is(.a6, .a14) {
+  color: var(--a6);
+}
+
+i:is(.a7, .a15) {
+  color: var(--a7);
+}
+
+i.ab {
+  font-weight: 600;
+}
+
+i.ad {
+  opacity: 0.65;
+}
+
+/* Changes in a file */
+
+.diff {
+  width: max-content;
+  min-width: 100%;
+  padding-bottom: 6px;
+  font: var(--mono-weight) 12px/1.65 var(--mono);
+}
+
+.diff > div {
+  display: flex;
+}
+
+.diff b {
+  position: sticky;
+  left: 0;
+  flex: none;
+  width: 48px;
+  padding-right: 13px;
+  background: var(--code);
+  color: var(--text-3);
+  font-weight: 400;
+  text-align: right;
+  user-select: none;
+}
+
+.diff code {
+  flex: 1;
+  padding: 0 14px 0 9px;
+  font: inherit;
+  white-space: pre;
+}
+
+.diff .add {
+  background: var(--good-soft);
+}
+
+.diff .del {
+  background: var(--bad-soft);
+}
+
+.diff .add b {
+  background: linear-gradient(var(--good-soft), var(--good-soft)) var(--code);
+  color: var(--good);
+}
+
+.diff .del b {
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)) var(--code);
+  color: var(--bad);
+}
+
+.diff .add mark {
+  background: var(--good-mark);
+}
+
+.diff .del mark {
+  background: var(--bad-mark);
+}
+
+.diff .gap {
+  height: 9px;
+  margin: 4px 0;
+  border-block: 1px solid var(--line);
+  background: var(--hover);
+}

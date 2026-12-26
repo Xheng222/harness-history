@@ -1,0 +1,186 @@
+import * as actions from "../actions";
+import { api } from "../api";
+import type { AgentView } from "../bindings/AgentView";
+import type { ThreadView } from "../bindings/ThreadView";
+import type { Usage } from "../bindings/Usage";
+import { Tail } from "../components/Tail";
+import { baseName, count, duration, folderName, fullTime, modelName, size } from "../format";
+import { useText } from "../i18n";
+import { Icon } from "../icons";
+import { useStore } from "../store";
+
+interface Props {
+  view: ThreadView;
+  inert: boolean;
+  onJump: (item: number) => void;
+}
+
+/** Facts about the session, its sub agents and the files it changed. */
+export function Inspector({ view, inert, onJump }: Props) {
+  const text = useText();
+  const language = useStore((state) => state.language);
+  const session = useStore((state) => state.sessions.find((session) => session.key === view.key));
+  if (!session) return null;
+  const { head } = view;
+  const isAgent = view.parents.length > 0;
+  const facts: [string, React.ReactNode][] = [
+    [text.project, session.project && <Tail tip={session.project}>{session.project}</Tail>],
+    [text.branch, session.branch],
+    [text.model, head.models.map(modelName).join(", ")],
+    [text.client, [head.client, head.version].filter(Boolean).join(" ")],
+    [text.started, head.started_at && fullTime(head.started_at, language)],
+    [text.updated, head.updated_at && fullTime(head.updated_at, language)],
+    [text.size, size(session.bytes)],
+    [text.packedSize, session.packed_bytes !== null && size(session.packed_bytes)],
+    [text.cost, head.cost_usd !== null && `$${head.cost_usd.toFixed(2)}`],
+  ];
+  return (
+    <aside className="inspector scroller" inert={inert}>
+      <h3>{text.overview}</h3>
+      <dl>
+        {facts.map(
+          ([name, value]) =>
+            value && (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ),
+        )}
+      </dl>
+      <div className="inspector-links">
+        <button type="button" className="link" onClick={() => void actions.copy(session.id)}>
+          {text.copyId}
+        </button>
+        {!session.packed && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => void actions.attempt(() => api.reveal(view.path))}
+          >
+            {text.doReveal}
+          </button>
+        )}
+      </div>
+
+      <h3>
+        {text.tokens}
+        <small>{count(total(isAgent ? head.usage : session.usage), language)}</small>
+      </h3>
+      <Tokens usage={isAgent ? head.usage : session.usage} />
+
+      {view.agents.length > 0 && (
+        <>
+          <h3>
+            {text.agents}
+            <small>{view.agents.length}</small>
+          </h3>
+          <Agents view={view} parent={session.id} depth={0} />
+        </>
+      )}
+
+      {view.files.length > 0 && (
+        <>
+          <h3>
+            {text.changedFiles}
+            <small>{view.files.length}</small>
+          </h3>
+          <ul className="files">
+            {view.files.map((file) => (
+              <li key={file.path}>
+                <button
+                  type="button"
+                  data-tip={file.path}
+                  onClick={() => file.items[0] !== undefined && onJump(file.items[0])}
+                >
+                  <span className="path">
+                    <Tail>{folderName(file.path)}</Tail>
+                    <b>{baseName(file.path)}</b>
+                  </span>
+                  <span className="delta">
+                    {file.delta.added > 0 && <ins>+{file.delta.added}</ins>}
+                    {file.delta.removed > 0 && <del>−{file.delta.removed}</del>}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </aside>
+  );
+}
+
+const total = (usage: Usage) =>
+  usage.input + usage.cache_read + usage.cache_write + usage.output;
+
+function Tokens({ usage }: { usage: Usage }) {
+  const text = useText();
+  const language = useStore((state) => state.language);
+  const parts = [
+    { name: text.tokenCacheRead, value: usage.cache_read, tone: "read" },
+    { name: text.tokenCacheWrite, value: usage.cache_write, tone: "write" },
+    { name: text.tokenInput, value: usage.input, tone: "input" },
+    { name: text.tokenOutput, value: usage.output, tone: "output" },
+  ].filter(({ value }) => value > 0);
+  return (
+    <div className="tokens">
+      <div className="tokens-bar">
+        {parts.map(({ tone, value }) => (
+          <i key={tone} data-tone={tone} style={{ flexGrow: value }} />
+        ))}
+      </div>
+      <dl>
+        {parts.map(({ name, value, tone }) => (
+          <div key={tone}>
+            <dt>
+              <i data-tone={tone} />
+              {name}
+            </dt>
+            <dd>{count(value, language)}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function Agents({ view, parent, depth }: { view: ThreadView; parent: string; depth: number }) {
+  const children = view.agents.filter((agent) => agent.parent === parent);
+  if (children.length === 0 || depth > 6) return null;
+  return (
+    <ul className="agents">
+      {children.map((agent) => (
+        <li key={agent.thread}>
+          <AgentRow view={view} agent={agent} />
+          <Agents view={view} parent={agent.thread} depth={depth + 1} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function AgentRow({ view, agent }: { view: ThreadView; agent: AgentView }) {
+  const text = useText();
+  const language = useStore((state) => state.language);
+  const { started_at: start, updated_at: end } = agent;
+  const facts = [
+    agent.model && modelName(agent.model),
+    text.steps(agent.tools),
+    start && end && duration(end - start, language),
+    agent.kind,
+  ].filter(Boolean);
+  return (
+    <button
+      type="button"
+      aria-current={agent.thread === view.thread || undefined}
+      onClick={() => void actions.open(view.key, agent.thread)}
+    >
+      <Icon.agent />
+      <span>
+        <b>{agent.task || agent.kind || text.agent}</b>
+        <small>{facts.join(" · ")}</small>
+      </span>
+    </button>
+  );
+}

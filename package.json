@@ -1,0 +1,12 @@
+{
+  "name": "harness-history",
+  "private": true,
+  "workspaces": ["ui"],
+  "scripts": {
+    "dev": "bun --bun tauri dev",
+    "build": "bun --bun tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}
