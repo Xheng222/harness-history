@@ -141,9 +141,6 @@ Orders of magnitude for 900 MB of Claude Code history in 120 threads, on a deskt
    compare the files. Only the times of old files may differ, see `Adapter::retention`.
 4. Start it on real history and read, search and scroll.
 
-`webview2-com` in `app/Cargo.toml` has to be the version that Tauri depends on, or the types of the
-handler do not match. Check it with `cargo tree -i webview2-com` after an update of Tauri.
-
 `app/icons/icon.svg` is the source of the app icon. `bun --bun tauri icon` makes the other files from
 it, and more sizes than the app needs. They are inputs of the build.
 
@@ -151,7 +148,7 @@ it, and more sizes than the app needs. They are inputs of the build.
 
 | What happens | Cause |
 | --- | --- |
-| The window restarts by itself | WebView2 crashed. `RTSSHooks64.dll` of RivaTuner in the crash report is a known cause |
+| The window turns blank and loses its buttons | WebView2 crashed. Close the window from the taskbar. With `RTSSHooks64.dll` in the crash report it was RivaTuner, where `msedgewebview2.exe` has to be excluded |
 | "is in use" when a session is deleted | A program has one of its files open, often a harness or an editor |
 | A session is shown but cannot be moved | Two files have its id, usually after a project folder was copied |
 | The trash is not emptied | A file in the vault or a thread cannot be read. The settings name it |

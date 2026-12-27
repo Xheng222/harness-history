@@ -1,8 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
-#[cfg(windows)]
-mod recovery;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -55,11 +53,9 @@ fn main() {
             app.manage(library.clone());
             let config = &app.config().app.windows[0];
             // The page has its own menu for text fields, which has to paste.
-            let window = WebviewWindowBuilder::from_config(app.handle(), config)?
+            WebviewWindowBuilder::from_config(app.handle(), config)?
                 .enable_clipboard_access()
                 .build()?;
-            #[cfg(windows)]
-            recovery::watch(&window)?;
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let _ = hh_library::watch(&library, move || drop(handle.emit("changed", ())));

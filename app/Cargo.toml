@@ -24,7 +24,3 @@ tauri-plugin-window-state = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-
-# The version that Tauri uses.
-[target.'cfg(windows)'.dependencies]
-webview2-com = "0.39"

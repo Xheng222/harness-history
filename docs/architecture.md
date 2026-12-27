@@ -171,7 +171,5 @@ each file with size and time.
 ## Window
 
 - One instance runs at a time. The window stays hidden until the page has painted.
-- `recovery.rs` restarts the app when the browser process of WebView2 dies, and reloads the page when
-  only its renderer dies. Overlay tools cause such crashes.
 - Commands run off the main thread and turn a panic into an error, so the page always gets an
   answer. This needs unwinding: do not set `panic = "abort"`.

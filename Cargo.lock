@@ -1393,7 +1393,6 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
- "webview2-com",
 ]
 
 [[package]]
