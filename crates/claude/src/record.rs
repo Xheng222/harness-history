@@ -24,6 +24,8 @@ pub struct Line<'a> {
     pub parent_uuid: Option<&'a str>,
     #[serde(default)]
     pub logical_parent_uuid: Option<&'a str>,
+    #[serde(default, borrow)]
+    pub forked_from: Option<&'a RawValue>,
     #[serde(default)]
     pub timestamp: Option<&'a str>,
     #[serde(default, borrow)]
@@ -67,6 +69,12 @@ pub struct Line<'a> {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub ai_title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fork<'a> {
+    pub session_id: &'a str,
 }
 
 #[derive(Deserialize)]

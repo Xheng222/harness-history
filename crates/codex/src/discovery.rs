@@ -43,6 +43,12 @@ struct Meta {
     history_base: Option<Base>,
 }
 
+impl Meta {
+    fn is_agent(&self) -> bool {
+        !self.source["subagent"].is_null() || self.parent_thread_id.is_some()
+    }
+}
+
 #[derive(Deserialize)]
 struct Base {
     thread_id: String,
@@ -169,10 +175,10 @@ fn inspect(path: PathBuf) -> Option<FileInfo> {
 }
 
 fn lineage(meta: &Meta) -> (Option<String>, Option<Agent>) {
-    let sub = &meta.source["subagent"];
-    if sub.is_null() && meta.parent_thread_id.is_none() {
+    if !meta.is_agent() {
         return (None, None);
     }
+    let sub = &meta.source["subagent"];
     let spawn = &sub["thread_spawn"];
     let parent = meta
         .parent_thread_id
@@ -406,6 +412,14 @@ fn assemble(
     }
     thread.segments.reverse();
     thread.cwd = first.cwd.clone().or_else(|| latest.meta.cwd.clone());
+    thread.forked_from = first
+        .forked_from_id
+        .as_ref()
+        .or(latest.meta.forked_from_id.as_ref())
+        .filter(|id| {
+            !first.is_agent() && !latest.meta.is_agent() && *id != &first.id && component(id)
+        })
+        .cloned();
     // history_base.thread_id names a rollout, including after a rewind.
     let base = first
         .history_base

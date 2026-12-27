@@ -31,6 +31,8 @@ use std::sync::atomic::Ordering;
 use anyhow::ensure;
 use catalog::Catalog;
 use catalog::Record;
+pub use catalog::Relation;
+pub use catalog::RelationKind;
 pub use catalog::Session;
 pub use catalog::Stats;
 use catalog::parse;
@@ -229,20 +231,15 @@ impl Library {
     }
 
     fn rebuild(&self) -> Result<bool> {
-        let mut catalog = Catalog::build(&self.adapters, &self.index, &self.vault)?;
+        let mut catalog = Catalog::build(self)?;
         catalog.stats.problems.extend_from_slice(&self.unsettled);
         catalog.unreadable.extend_from_slice(&self.unsettled);
-        let mut unpacked = HashSet::new();
-        for record in catalog.records.values_mut() {
-            let Some(pack) = &record.pack else {
-                continue;
-            };
-            unpacked.insert(self.unpacked_home(pack));
-            if let Err(error) = self.index_pack(&*record.adapter, pack, &mut record.threads) {
-                let problem = format!("{}: {error:#}", record.session);
-                catalog.stats.problems.push(problem);
-            }
-        }
+        let unpacked: HashSet<_> = catalog
+            .records
+            .values()
+            .filter_map(|record| record.pack.as_ref())
+            .map(|pack| self.unpacked_home(pack))
+            .collect();
         // Without the cache everything still works, only slower.
         if let Err(error) = self.index.save(&catalog.thread_keys()) {
             catalog.stats.problems.push(format!("{error:#}"));
@@ -266,11 +263,15 @@ impl Library {
         let revision = adapter.info().revision;
         let mut missing: Vec<(&mut Thread, String)> = threads
             .iter_mut()
-            .map(|thread| {
+            .filter_map(|thread| {
                 let key = thread_key(&pack.manifest.harness, &thread.source);
-                (thread, key)
+                if let Some(summary) = self.index.get(&key, revision) {
+                    thread.summary = summary;
+                    None
+                } else {
+                    Some((thread, key))
+                }
             })
-            .filter(|(_, key)| self.index.get(key, revision).is_none())
             .collect();
         if missing.is_empty() {
             return Ok(());

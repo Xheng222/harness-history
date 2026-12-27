@@ -190,6 +190,19 @@ next to the message:
 - `cost-state` has the costs that Claude Code counted. Many sessions have none, because it is written
   only when Claude Code ends in order.
 
+## Session forks
+
+Messages copied into a branch can carry their origin alongside the new session ID.
+
+```jsonc
+{ "type": "user", "sessionId": "<branch>", "uuid": "<record>",
+  "forkedFrom": { "sessionId": "<source session>", "messageUuid": "<source record>" } }
+```
+
+The first valid `forkedFrom.sessionId` in the main conversation gives `Head::forked_from`.
+Sidechains, sub agents and self references are excluded. The branch has its own copy of the
+messages, so `Source::base` stays empty. Shared message IDs alone cannot establish a direction.
+
 ## Rewinds
 
 `parentUuid` makes a tree. Rewinding or editing an earlier prompt attaches the new one to an older

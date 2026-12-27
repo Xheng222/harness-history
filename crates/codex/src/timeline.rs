@@ -100,6 +100,7 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
             timeline.transcript.spending.add(request);
         }
     }
+    timeline.transcript.head.forked_from = thread.forked_from.clone();
     timeline.transcript.head.usage = timeline.transcript.spending.total();
     for (address, indices) in deliveries {
         let messages = thread

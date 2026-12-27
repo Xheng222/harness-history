@@ -19,6 +19,7 @@ use crate::discover::agent_id;
 use crate::discover::agents_by_call;
 use crate::prompt::Input;
 use crate::prompt::{self};
+use crate::record::Fork;
 use crate::record::Line;
 use crate::record::Part;
 use crate::record::QueuedCommand;
@@ -62,6 +63,7 @@ struct Record {
 }
 
 enum Entry {
+    ForkedFrom(String),
     /// Title and whether the user or host set it.
     Title(String, bool),
     Origin {
@@ -108,7 +110,7 @@ impl Context<'_> {
             return None;
         }
         let line: Line = serde_json::from_slice(bytes).ok()?;
-        let entries = match line.kind {
+        let mut entries = match line.kind {
             _ if line.is_sidechain && self.source.agent.is_none() => Vec::new(),
             "user" => self.user(span, &line),
             "assistant" => self.assistant(&line),
@@ -118,6 +120,16 @@ impl Context<'_> {
             "ai-title" => vec![Entry::Title(line.ai_title?, false)],
             _ => Vec::new(),
         };
+        if let Some(raw) = line.forked_from
+            && self.source.agent.is_none()
+            && !line.is_sidechain
+            && matches!(line.kind, "user" | "assistant" | "system" | "attachment")
+            && let Ok(fork) = serde_json::from_str::<Fork>(raw.get())
+            && !fork.session_id.is_empty()
+            && fork.session_id != self.source.id
+        {
+            entries.push(Entry::ForkedFrom(fork.session_id.into()));
+        }
         let id = line.uuid.map(hash);
         if entries.is_empty() && id.is_none() {
             return None;
@@ -443,6 +455,9 @@ impl Timeline {
 
     fn add(&mut self, span: Span, at: Option<Millis>, entry: Entry) {
         match entry {
+            Entry::ForkedFrom(id) => {
+                self.head.forked_from.get_or_insert(id);
+            }
             Entry::Title(title, set) => {
                 if set || !self.has_set_title {
                     self.head.title = Some(title);

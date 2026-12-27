@@ -55,6 +55,10 @@ The formats of the harnesses are described in [claude-code.md](claude-code.md) a
 2. A thread is looked up in the index by `harness:id:bytes:modified`. Only new and changed ones are
    parsed, in parallel, largest first.
 3. Threads are grouped into sessions. The packs of the vault are added from their manifests.
+4. Thread references are resolved within each harness to show direct links between sessions on
+   either shelf. `Head::forked_from` gives the origin of a fork. `Source::base` identifies files
+   it needs. A link can have both roles. The same lookup gives `Catalog::needing` and the
+   deletion warnings in the inspector.
 
 The watcher starts a refresh when a harness writes, after 400 ms of quiet and at the latest after
 1.5 s. Both grow with the time a refresh takes, so that a huge session in use does not keep the disk

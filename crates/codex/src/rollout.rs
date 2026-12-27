@@ -24,6 +24,7 @@ pub(crate) struct Thread {
     pub segments: Vec<Segment>,
     pub other_files: Vec<PathBuf>,
     pub cwd: Option<String>,
+    pub forked_from: Option<String>,
     pub skip: u64,
     pub legacy_skip: bool,
     pub image_indices: Arc<RwLock<HashMap<u64, usize>>>,

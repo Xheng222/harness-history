@@ -28,6 +28,7 @@ use hh_library::Download;
 use hh_library::Library;
 use hh_library::Outcome;
 use hh_library::Refusal;
+use hh_library::RelationKind;
 use hh_library::Session;
 use hh_library::Shelf;
 use tempfile::TempDir;
@@ -92,6 +93,16 @@ impl Fixture {
 
     fn write_main(&self, content: &str) {
         fs::write(self.main_path(), content).unwrap();
+    }
+
+    fn branch(&self, name: &str, origin: &str) -> PathBuf {
+        let path = self.main_path().with_file_name(format!("{name}.jsonl"));
+        let message = serde_json::json!({
+            "type": "user", "uuid": "copy", "message": {"content": "Check the map"},
+            "forkedFrom": {"sessionId": origin, "messageUuid": "original"}
+        });
+        fs::write(&path, message.to_string()).unwrap();
+        path
     }
 
     /// Another library over the same folders.
@@ -739,11 +750,10 @@ fn a_session_in_use_stays_in_place() {
     assert!(fixture.session().live);
 }
 
-/// Claude Code with changes: the other session can be a fork that still reads
-/// the main one, and every session can become live.
+/// Claude Code with session links and control over which sessions are live.
 struct Hooked {
     claude: Claude,
-    forks: bool,
+    link: fn(&mut Source),
     /// Whether it has a program that deletes its records.
     traces: fn() -> Traces,
     live: Box<dyn Fn() -> bool + Send + Sync>,
@@ -753,7 +763,7 @@ impl Hooked {
     fn over(folder: &Path) -> Self {
         Self {
             claude: Claude::new(folder.join("home")),
-            forks: false,
+            link: |_| {},
             traces: || Traces::None,
             live: Box::new(|| false),
         }
@@ -779,8 +789,8 @@ impl Adapter for Hooked {
 
     fn discover(&self) -> hh_core::Result<Vec<Source>> {
         let mut sources = self.claude.discover()?;
-        for source in sources.iter_mut().filter(|source| source.id == "other") {
-            source.base = self.forks.then(|| SESSION.into());
+        for source in &mut sources {
+            (self.link)(source);
         }
         Ok(sources)
     }
@@ -815,12 +825,176 @@ impl Adapter for Hooked {
     }
 }
 
+fn link_fork(source: &mut Source) {
+    if source.id == "other" {
+        source.base = Some(SESSION.into());
+    }
+}
+
+fn relations(library: &Library, key: &str) -> Vec<(String, RelationKind, bool)> {
+    let sessions = library.snapshot().sessions;
+    let session = sessions
+        .into_iter()
+        .find(|session| session.key == key)
+        .unwrap();
+    session
+        .relations
+        .into_iter()
+        .map(|r| (r.key, r.kind, r.blocks))
+        .collect()
+}
+
+#[test]
+fn relations_separate_forks_from_file_dependencies() {
+    use RelationKind::*;
+
+    let fixture = Fixture::new();
+    fixture.branch("other", SESSION);
+    fixture.branch("copy", "other");
+    fixture.branch("linked", "other");
+    fs::write(
+        fixture.main_path().with_file_name("reader.jsonl"),
+        agent_thread(),
+    )
+    .unwrap();
+    let library = fixture.with(Hooked {
+        link: |source| match source.id.as_str() {
+            "other" => link_fork(source),
+            "copy" => {}
+            "linked" => source.base = Some("other".into()),
+            "reader" => source.base = Some(format!("{SESSION}/agent-a1")),
+            _ => source.base = Some(SESSION.into()),
+        },
+        ..Hooked::over(fixture.folder.path())
+    });
+    let main = fixture.session().key;
+    let middle = "active:claude:other";
+    assert_eq!(
+        relations(&library, middle),
+        [
+            (main.clone(), ForkedFrom, false),
+            ("active:claude:linked".into(), Fork, true),
+            ("active:claude:copy".into(), Fork, false),
+        ]
+    );
+    assert_eq!(relations(&library, &main).len(), 2);
+    assert_eq!(
+        relations(&library, "active:claude:reader"),
+        [(main, Base, false)]
+    );
+    assert_eq!(
+        library
+            .discard(&["active:claude:linked".into()], |_| {})
+            .unwrap()[0]
+            .error,
+        None
+    );
+    assert!(
+        relations(&library, middle)
+            .iter()
+            .all(|(_, _, blocks)| !blocks)
+    );
+    assert_eq!(
+        library.discard(&[middle.into()], |_| {}).unwrap()[0].error,
+        None
+    );
+    let packed = "trash:claude:other";
+    assert_eq!(
+        relations(&library, "active:claude:copy"),
+        [(packed.into(), ForkedFrom, false)]
+    );
+    assert_eq!(
+        relations(&library, packed)[1],
+        ("trash:claude:linked".into(), Fork, true)
+    );
+    assert_eq!(
+        library.delete(&[packed.into()], |_| {}).unwrap()[0].refusal,
+        Some(Refusal::Needed)
+    );
+}
+
+#[test]
+fn a_claude_branch_keeps_its_history_when_its_source_is_deleted() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    let path = fixture.branch("other", SESSION);
+    let before = fs::read(&path).unwrap();
+    library.refresh().unwrap();
+    let child = "active:claude:other";
+    assert_eq!(
+        relations(library, &fixture.session().key),
+        [(child.into(), RelationKind::Fork, false)]
+    );
+    let discarded = library.discard(&fixture.key(), |_| {}).unwrap();
+    assert_eq!(discarded.len(), 1);
+    assert_eq!(discarded[0].error, None);
+    let deleted = library.delete(&fixture.key(), |_| {}).unwrap();
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].error, None);
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert!(relations(library, child).is_empty());
+    assert_eq!(library.thread(child, None).unwrap().items.len(), 1);
+}
+
+#[test]
+fn a_packed_claude_branch_gains_its_origin_on_the_first_refresh() {
+    let fixture = Fixture::new();
+    fixture.branch("other", SESSION);
+    let key = "active:claude:other".to_owned();
+    let outcomes = fixture.library.discard(&[key], |_| {}).unwrap();
+    assert_eq!(outcomes[0].error, None);
+
+    let pack = fixture.packs().remove(0);
+    let old = repack(
+        &fs::read(&pack).unwrap(),
+        |manifest| {
+            let head = &mut manifest["threads"][0]["summary"]["head"];
+            assert_eq!(
+                head.as_object_mut().unwrap().remove("forked_from"),
+                Some(SESSION.into())
+            );
+        },
+        None,
+    );
+    fs::write(&pack, old).unwrap();
+    fs::remove_file(fixture.folder.path().join("cache/index.json")).unwrap();
+
+    let library = open(fixture.folder.path());
+    library.refresh().unwrap();
+    assert_eq!(
+        relations(&library, &fixture.session().key),
+        [("trash:claude:other".into(), RelationKind::Fork, false)]
+    );
+    assert!(!library.refresh().unwrap());
+}
+
+#[test]
+fn the_active_copy_supplies_the_files_of_a_fork() {
+    let fixture = Fixture::new();
+    fixture.add_copy_to_trash();
+    let library = fixture.with(Hooked {
+        link: link_fork,
+        ..Hooked::over(fixture.folder.path())
+    });
+    let packed = format!("trash:claude:{SESSION}");
+    assert_eq!(
+        relations(&library, "active:claude:other"),
+        [(fixture.session().key, RelationKind::Base, false)]
+    );
+    assert!(relations(&library, &packed).is_empty());
+    assert_eq!(library.delete(&[packed], |_| {}).unwrap()[0].error, None);
+    assert_eq!(
+        library.discard(&fixture.key(), |_| {}).unwrap()[0].refusal,
+        Some(Refusal::Needed)
+    );
+}
+
 #[test]
 fn a_session_leaves_and_returns_together_with_its_forks() {
     let fixture = Fixture::new();
     let before = fixture.home();
     let library = fixture.with(Hooked {
-        forks: true,
+        link: link_fork,
         ..Hooked::over(fixture.folder.path())
     });
     let main = fixture.session().key;
@@ -844,7 +1018,7 @@ fn a_session_leaves_and_returns_together_with_its_forks() {
     let alone = tempfile::tempdir().unwrap();
     let elsewhere = Library::open(
         vec![Arc::new(Hooked {
-            forks: true,
+            link: link_fork,
             ..Hooked::over(alone.path())
         })],
         &alone.path().join("data"),

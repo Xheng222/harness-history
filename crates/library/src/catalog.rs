@@ -1,5 +1,6 @@
 //! Every session of every harness, wherever it is kept.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
@@ -21,13 +22,13 @@ use serde::Serialize;
 use ts_rs::TS;
 use walkdir::WalkDir;
 
+use crate::Library;
 use crate::index::Index;
 use crate::index::thread_key;
 use crate::pack::Pack;
 use crate::pack::Thread;
 use crate::prices::Cost;
 use crate::vault::Shelf;
-use crate::vault::Vault;
 
 /// A session as the list shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -72,12 +73,36 @@ pub struct Session {
     pub live: bool,
     /// Command that continues the session. Missing for one in the trash.
     pub resume: Option<String>,
+    pub relations: Vec<Relation>,
+}
+
+/// A direct link to another session, including one on the other shelf.
+/// `blocks` means the linked session still needs files that deletion would
+/// remove.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct Relation {
+    pub key: String,
+    pub kind: RelationKind,
+    pub blocks: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RelationKind {
+    ForkedFrom,
+    Fork,
+    /// File dependencies without a recorded fork.
+    Base,
+    Dependent,
 }
 
 #[derive(Default)]
 pub struct Catalog {
     pub sessions: Vec<Session>,
     pub records: HashMap<String, Record>,
+    needed_by: HashMap<String, Vec<String>>,
     pub stats: Stats,
     /// What could not be read of the harnesses and the vault. A session in
     /// there may need others.
@@ -172,12 +197,12 @@ pub fn parse(adapter: &dyn Adapter, source: &Source) -> Result<hh_core::Transcri
 }
 
 impl Catalog {
-    pub fn build(adapters: &[Arc<dyn Adapter>], index: &Index, vault: &Vault) -> Result<Self> {
+    pub fn build(library: &Library) -> Result<Self> {
         let started = Instant::now();
         let mut stats = Stats::default();
         let mut unreadable = Vec::new();
         let mut found = Vec::new();
-        for adapter in adapters {
+        for adapter in &library.adapters {
             let info = adapter.info();
             match adapter.discover() {
                 Ok(sources) => found.extend(sources.into_iter().map(|source| Found {
@@ -197,7 +222,7 @@ impl Catalog {
         found.sort_by_key(|found| std::cmp::Reverse(found.source.bytes));
         let read: Vec<Read> = found
             .into_par_iter()
-            .map(|found| found.read(index))
+            .map(|found| found.read(&library.index))
             .collect();
 
         let mut groups: HashMap<(String, String), Record> = HashMap::new();
@@ -221,16 +246,16 @@ impl Catalog {
         }
 
         let mut records: Vec<Record> = groups.into_values().collect();
-        let (packs, broken) = vault.list();
+        let (packs, broken) = library.vault.list();
         unreadable.extend(broken);
         stats.problems.extend_from_slice(&unreadable);
         for pack in packs {
             let harness = pack.manifest.harness.clone();
-            let adapter = adapters
+            let adapter = library
+                .adapters
                 .iter()
-                .map(|adapter| (adapter, adapter.info()))
-                .find(|(_, info)| info.id == harness);
-            let Some((adapter, info)) = adapter else {
+                .find(|adapter| adapter.info().id == harness);
+            let Some(adapter) = adapter else {
                 let path = pack.path.display();
                 stats
                     .problems
@@ -238,11 +263,10 @@ impl Catalog {
                 continue;
             };
             let mut threads = pack.manifest.threads.clone();
-            for thread in &mut threads {
-                let key = thread_key(&harness, &thread.source);
-                if let Some(summary) = index.get(&key, info.revision) {
-                    thread.summary = summary;
-                }
+            if let Err(error) = library.index_pack(&**adapter, &pack, &mut threads) {
+                stats
+                    .problems
+                    .push(format!("{}: {error:#}", pack.manifest.session));
             }
             records.push(Record {
                 adapter: adapter.clone(),
@@ -273,15 +297,17 @@ impl Catalog {
                 .cmp(&a.updated_at)
                 .then_with(|| a.key.cmp(&b.key))
         });
-        let sessions = entries.iter().map(|(session, _)| session.clone()).collect();
+        let mut sessions: Vec<_> = entries.iter().map(|(session, _)| session.clone()).collect();
         let records = entries
             .into_iter()
             .map(|(session, record)| (session.key, record))
             .collect();
+        let needed_by = link_sessions(&mut sessions, &records);
         stats.ms = started.elapsed().as_millis() as u32;
         Ok(Self {
             sessions,
             records,
+            needed_by,
             stats,
             unreadable,
         })
@@ -300,24 +326,7 @@ impl Catalog {
     /// it took the next step, into the trash or away for good. Only what the
     /// harness has replaces such a file: other copies may be older.
     pub fn needing(&self, key: &str) -> Vec<String> {
-        let Some(record) = self.records.get(key) else {
-            return Vec::new();
-        };
-        let others = || self.records.iter().filter(|(other, _)| *other != key);
-        let is_in_harness = |base: &str| {
-            others().any(|(_, other)| {
-                other.pack.is_none() && other.harness == record.harness && other.owns(base)
-            })
-        };
-        others()
-            .filter(|(_, reader)| reader.harness == record.harness)
-            .filter(|(_, reader)| record.pack.is_some() || reader.pack.is_none())
-            .filter(|(_, reader)| {
-                let mut bases = reader.bases();
-                bases.any(|base| record.owns(base) && !is_in_harness(base))
-            })
-            .map(|(other, _)| other.clone())
-            .collect()
+        self.needed_by.get(key).cloned().unwrap_or_default()
     }
 
     /// Sessions that this one continues from, each on its closest shelf.
@@ -374,7 +383,110 @@ impl Catalog {
     }
 }
 
+type Owners<'a> = HashMap<(&'a str, &'a str), Vec<usize>>;
+
+/// Resolve references to individual threads once, in session list order.
+fn link_sessions(
+    sessions: &mut [Session],
+    records: &HashMap<String, Record>,
+) -> HashMap<String, Vec<String>> {
+    let mut owners = Owners::new();
+    for (index, session) in sessions.iter().enumerate() {
+        let record = &records[&session.key];
+        for thread in &record.threads {
+            let id = (record.harness.as_str(), thread.source.id.as_str());
+            let copies = owners.entry(id).or_default();
+            if copies.last() != Some(&index) {
+                copies.push(index);
+            }
+        }
+    }
+
+    let mut needed_by: HashMap<_, Vec<String>> = HashMap::new();
+    for reader in 0..sessions.len() {
+        let record = &records[&sessions[reader].key];
+        for (owner, link) in record.links(sessions, &owners) {
+            let source = sessions[owner].key.clone();
+            let child = sessions[reader].key.clone();
+            if link.blocks {
+                needed_by
+                    .entry(source.clone())
+                    .or_default()
+                    .push(child.clone());
+            }
+            let (from, to) = if link.fork {
+                (RelationKind::ForkedFrom, RelationKind::Fork)
+            } else {
+                (RelationKind::Base, RelationKind::Dependent)
+            };
+            sessions[reader].relations.push(Relation {
+                key: source,
+                kind: from,
+                blocks: false,
+            });
+            sessions[owner].relations.push(Relation {
+                key: child,
+                kind: to,
+                blocks: link.blocks,
+            });
+        }
+    }
+    for session in sessions {
+        session.relations.sort_by_key(|relation| {
+            let origin = matches!(relation.kind, RelationKind::ForkedFrom | RelationKind::Base);
+            (!origin, !relation.blocks)
+        });
+    }
+    needed_by
+}
+
+#[derive(Default)]
+struct Link {
+    fork: bool,
+    blocks: bool,
+}
+
 impl Record {
+    /// Several threads can point to the same session, for different reasons.
+    fn links<'a>(&'a self, sessions: &[Session], index: &Owners<'a>) -> BTreeMap<usize, Link> {
+        let mut links = BTreeMap::<usize, Link>::new();
+        let copies = |id: &'a str| {
+            index
+                .get(&(self.harness.as_str(), id))
+                .map_or(&[][..], Vec::as_slice)
+        };
+        let owners = |id: &'a str| {
+            let all = copies(id);
+            all.iter().copied().filter(move |&i| {
+                let owner = &sessions[i];
+                owner.shelf == Shelf::Active
+                    || !all
+                        .iter()
+                        .any(|&j| sessions[j].shelf == Shelf::Active && sessions[j].id == owner.id)
+            })
+        };
+        for thread in &self.threads {
+            if let Some(id) = &thread.summary.head.forked_from
+                && !self.owns(id)
+            {
+                for owner in owners(id) {
+                    links.entry(owner).or_default().fork = true;
+                }
+            }
+        }
+        for base in self.bases() {
+            for owner in owners(base) {
+                let other_active = copies(base)
+                    .iter()
+                    .any(|&i| i != owner && sessions[i].shelf == Shelf::Active);
+                // A packed reader can still use a base moved to the trash.
+                let leaves = sessions[owner].shelf == Shelf::Trash || self.pack.is_none();
+                links.entry(owner).or_default().blocks |= leaves && !other_active;
+            }
+        }
+        links
+    }
+
     pub fn shelf(&self) -> Shelf {
         if self.pack.is_some() {
             Shelf::Trash
@@ -470,6 +582,7 @@ impl Session {
                 .then(|| record.adapter.resume_command(&record.session))
                 .flatten(),
             live: record.pack.is_none() && record.threads.iter().any(|thread| thread.source.live),
+            relations: Vec::new(),
         }
     }
 }

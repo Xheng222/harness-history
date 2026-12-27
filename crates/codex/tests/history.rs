@@ -123,6 +123,7 @@ fn discovers_archives_nested_agents_and_titles() {
         assert_eq!(tool.title, "review");
     }
     let review = read(&a, child);
+    assert_eq!(review.head.forked_from, None);
     assert_eq!(call(&review, "limits").1.child.as_ref(), Some(&nested.id));
     assert_eq!(
         prompts(&review),
@@ -573,6 +574,7 @@ fn orphan_truncated_line_and_compressed_spans() {
     let (_dir, a) = home();
     let mut h = meta("orphan");
     h["payload"]["source"] = json!({"subagent":{"thread_spawn":{"parent_thread_id":"absent"}}});
+    h["payload"]["forked_from_id"] = json!("absent");
     let file = write(
         &a,
         "orphan",
@@ -602,6 +604,7 @@ fn orphan_truncated_line_and_compressed_spans() {
     let row = &tree(&a)[0];
     assert!(row.parent.is_none() && row.agent.is_none() && row.session == row.id);
     let t = read(&a, row);
+    assert_eq!(t.head.forked_from, None);
     assert_eq!(prompts(&t), ["Which tests failed?"]);
     assert_eq!(call(&t, "ls").1.title, "cargo test");
     assert!(matches!(
@@ -886,7 +889,10 @@ fn replay_and_cumulative_usage_do_not_leak_into_a_fork() {
         row["ordinal"] = json!(i)
     }
     write(&a, "fork", &rows);
-    let t = read(&a, &tree(&a)[0]);
+    let fork = &tree(&a)[0];
+    assert_eq!(fork.base, None);
+    let t = read(&a, fork);
+    assert_eq!(t.head.forked_from.as_deref(), Some("base"));
     assert_eq!(prompts(&t), ["New question"]);
     assert_eq!((t.head.usage.input, t.head.usage.output), (20, 10));
     assert_eq!(shares(&t), [("branch", false, 0, 30)]);
@@ -910,6 +916,7 @@ fn reverts_keep_old_spans_and_show_discarded_turns() {
     );
     let end = fs::metadata(first).unwrap().len() - format!("{}\n", user("Old path")).len() as u64;
     let mut next = meta("draft");
+    next["payload"]["forked_from_id"] = json!("draft");
     next["payload"]["history_base"] = json!({"thread_id":"draft","end_byte_offset":end});
     write(&a, "draft_next", &[next, user("New path"), tokens(110, 30)]);
     let rows = tree(&a);
@@ -917,6 +924,7 @@ fn reverts_keep_old_spans_and_show_discarded_turns() {
     assert_eq!(rows[0].base, None);
     assert_eq!(a.footprint(&[&rows[0]]).unwrap().len(), 2);
     let t = read(&a, &rows[0]);
+    assert_eq!(t.head.forked_from, None);
     assert_eq!(t.head.usage.input, 130);
     assert_eq!(prompts(&t), ["Run tests", "Old path", "New path"]);
     assert!(t.items[2].superseded && !t.items[3].superseded);
@@ -941,18 +949,26 @@ fn fork_depends_on_the_thread_that_owns_the_referenced_rollout() {
     fork["payload"]["forked_from_id"] = json!("owner");
     let branch = write(&a, "fork", &[fork, user("Use a larger preview.")]);
     write(&a, "fork_tail", &[linked("fork", "fork", &branch)]);
+    let mut second = linked("second", "revision", &revision);
+    second["payload"]["forked_from_id"] = json!("fork");
+    write(&a, "second", &[second, user("Try another crop.")]);
 
     let rows = tree(&a);
-    let [fork, owner] = rows.as_slice() else {
+    let [fork, owner, second] = rows.as_slice() else {
         panic!()
     };
+    assert_eq!(read(&a, fork).head.forked_from.as_ref(), Some(&owner.id));
     assert_eq!(fork.base.as_ref(), Some(&owner.id));
+    assert_eq!(read(&a, second).head.forked_from.as_ref(), Some(&fork.id));
+    assert_eq!(second.base.as_ref(), Some(&owner.id));
     assert_eq!(owner.base, None);
     assert_eq!(fork.id, fork.session);
     assert_eq!(a.footprint(&[fork]).unwrap().len(), 2);
     check_footprints(&a);
     fs::remove_file(revision).unwrap();
-    assert_eq!(tree(&a)[0].base, None);
+    let fork = &tree(&a)[0];
+    assert_eq!(read(&a, fork).head.forked_from.as_deref(), Some("owner"));
+    assert_eq!(fork.base, None);
 }
 
 #[test]

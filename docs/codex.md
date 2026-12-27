@@ -273,6 +273,10 @@ If `message` is blank, only a final user message in `replacement_history` gives 
 - A revert starts a new rollout. Follow `history_base.thread_id` by **rollout id** until a link
   repeats, leaves the thread or goes missing. Read oldest first. Items at or after
   `end_byte_offset` in the earlier segment are superseded. An external owner becomes `Source::base`.
+- For a main thread, `forked_from_id` names the **thread** it forked from. Discovery takes
+  `Head::forked_from` from the oldest linked segment, falling back to the latest. It keeps
+  the id even when the fork copied its history or the original is missing. Self references and
+  sub agent links are excluded. Only `Source::base` makes another session's files necessary.
 - A fork or sub agent can start with a copy of earlier records. Keep the header. Skip ordinals
   below its `subagent_history_start_ordinal` or `forked_from_ordinal_exclusive`, in that order.
   Without ordinals count lines in the first segment.

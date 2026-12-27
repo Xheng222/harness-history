@@ -108,6 +108,45 @@ fn superseded(transcript: &Transcript) -> Vec<&str> {
 }
 
 #[test]
+fn a_branch_keeps_its_direct_origin_without_needing_the_original_files() {
+    let home = Home::new();
+    let copied = |id: &str| json!({"forkedFrom":{"sessionId":id,"messageUuid":"old"}});
+    let rows = chain([
+        json!({"type":"api-request-route"}),
+        with(user("Original"), copied("parent")),
+        with(reply("Reply"), copied("parent")),
+        user("New question"),
+    ]);
+    home.thread("branch", &rows);
+    let transcript = home.load("branch");
+    assert_eq!(transcript.head.forked_from.as_deref(), Some("parent"));
+    assert_eq!(transcript.items.len(), 3);
+    assert!(home.source("branch").base.is_none());
+
+    home.thread("branch/subagents/agent-task", &rows);
+    assert_eq!(home.load("branch/agent-task").head.forked_from, None);
+}
+
+#[test]
+fn malformed_and_internal_references_leave_messages_intact() {
+    let home = Home::new();
+    let rows = chain([
+        json!({"type":"unknown", "forkedFrom":{"sessionId":"other"}}),
+        with(user("First"), json!({"forkedFrom": "broken"})),
+        with(reply("Reply"), json!({"forkedFrom": {"sessionId": "main"}})),
+        with(
+            user("Side"),
+            json!({"isSidechain": true, "forkedFrom": {"sessionId": "other"}}),
+        ),
+        with(user("Last"), json!({"parentUuid":"r0","sessionId":"other"})),
+    ]);
+    home.thread("main", &rows);
+    let transcript = home.load("main");
+    assert_eq!(transcript.head.forked_from, None);
+    assert_eq!(transcript.items.len(), 3);
+}
+
+#[test]
 fn a_session_owns_only_files_with_its_exact_name() {
     let home = Home::new();
     for session in ["one", "one2", "x", "x.jsonl"] {
