@@ -14,13 +14,18 @@ import { address, attempt, copy } from "../actions";
 import { api } from "../api";
 import type { ThreadView } from "../bindings/ThreadView";
 import { setState, useStore } from "../store";
+import { glide } from "./glide";
 import { mark } from "./marks";
 import { Outline } from "./Outline";
 import { SectionRow } from "./Sections";
-import { ReadingProvider, contains, sectionId, threadState } from "./reading";
+import { type Place, ReadingProvider, contains, sectionId, threadState } from "./reading";
 
 /** Space kept above an item that is scrolled to. */
 const MARGIN = 20;
+/** Rows before the end of a jump that get their height before it starts. */
+const AHEAD = 100;
+const NONE: number[] = [];
+const SCROLL_KEYS = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "];
 
 export interface ThreadHandle {
   /** Open whatever hides an item and scroll to it. */
@@ -48,6 +53,7 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
   const headRef = useRef<HTMLDivElement>(null);
   const list = useRef<VirtualizerHandle>(null);
   const [headHeight, setHeadHeight] = useState(0);
+  const isLaidOut = headHeight > 0;
   const [ready, setReady] = useState(false);
   const target = useStore((state) => state.target);
   const state = useMemo(() => threadState(view), [view]);
@@ -81,17 +87,81 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
     before.current = view;
   }, [view, state]);
 
-  useLayoutEffect(() => setHeadHeight(headRef.current?.offsetHeight ?? 0), []);
+  useLayoutEffect(() => {
+    const element = headRef.current;
+    if (!element) return;
+    const measure = () => setHeadHeight(element.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  /** Where the last jump went. Its prompt is the current one until the reader scrolls. */
+  const jumped = useRef<Place | null>(null);
+  const stopGlide = useRef<(() => void) | null>(null);
+  const [ahead, setAhead] = useState(NONE);
+
+  const topOf = ({ section, below }: Place) =>
+    headHeight + (list.current?.getItemOffset(section) ?? 0) + below;
+
+  /** Where the window can really go for a place. */
+  const reachable = (place: Place) => {
+    const { scrollHeight, clientHeight } = scroller.current ?? document.documentElement;
+    return Math.max(Math.min(topOf(place), scrollHeight - clientHeight), 0);
+  };
+
+  const placeAt = (top: number): Place => {
+    const section = list.current?.findItemIndex(top) ?? 0;
+    return { section, below: top - topOf({ section, below: 0 }) };
+  };
+
+  const scrollTo = ({ section, below }: Place) =>
+    list.current?.scrollToIndex(section, { align: "start", offset: below });
+
+  const promptAt = (section: number) =>
+    Math.max(prompts.findLastIndex((prompt) => prompt.section <= section), 0);
+
+  const stop = () => {
+    stopGlide.current?.();
+    stopGlide.current = null;
+    setAhead(NONE);
+  };
+
+  const goTo = (place: Place, smooth = false) => {
+    const isMoving = stopGlide.current !== null;
+    stop();
+    jumped.current = place;
+    onPrompt(promptAt(place.section));
+    const element = scroller.current;
+    const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!element || !smooth || isCalm) return scrollTo(place);
+    // The smooth scrolling of the list leaves its positions shifted afterwards.
+    const way = {
+      rest: () => reachable(place) - element.scrollTop,
+      // By place, so that rows that get their height above do not push the others around.
+      move: (distance: number) => scrollTo(placeAt(element.scrollTop + distance)),
+      arrive: () => {
+        scrollTo(place);
+        stop();
+      },
+    };
+    const from = placeAt(element.scrollTop).section;
+    const [first, last] =
+      from < place.section
+        ? [Math.max(from, place.section - AHEAD), place.section]
+        : [place.section, Math.min(from, place.section + AHEAD)];
+    setAhead(Array.from({ length: last - first + 1 }, (_, index) => first + index));
+    stopGlide.current = glide(way, isMoving);
+  };
 
   // Start where the reader left, at the item asked for, or at the last prompt.
   useLayoutEffect(() => {
-    if (!headHeight) return;
+    if (!isLaidOut) return;
     if (!target) {
       const last = prompts.at(-1);
-      if (state.offset !== null) list.current?.scrollTo(state.offset);
-      else if (prompts.length > 1 && last) {
-        list.current?.scrollToIndex(last.section, { align: "start", offset: -MARGIN });
-      }
+      if (state.place) scrollTo(state.place);
+      else if (prompts.length > 1 && last) goTo({ section: last.section, below: -MARGIN });
     }
     // Rows are measured in the first frames; showing them earlier would make them jump.
     let isCurrent = true;
@@ -106,10 +176,7 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
       isCurrent = false;
     };
     // Only for the first layout of the thread.
-  }, [headHeight]);
-
-  const goTo = (section: number, smooth = false) =>
-    list.current?.scrollToIndex(section, { align: "start", offset: -MARGIN, smooth });
+  }, [isLaidOut]);
 
   const reveal = async (item: number, words = "") => {
     const index = view.sections.findIndex((section) => contains(section, item));
@@ -125,16 +192,17 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
       if (body.type === "tool") await state.load(item).catch(() => []);
       state.setOpen(`s${item}`, true);
     }
-    if (!find()) goTo(index);
+    if (!find()) goTo({ section: index, below: -MARGIN });
     for (let frame = 0; frame < 30 && !find(); frame += 1) await nextFrame();
     await nextFrame();
     const element = find();
     const hit = words && element ? mark(scroller.current, words, element) : null;
     const box = hit?.getBoundingClientRect() ?? element?.getBoundingClientRect();
     const frame = scroller.current?.getBoundingClientRect();
-    if (box && frame) {
+    if (box && frame && scroller.current) {
       const top = hit || box.height < frame.height / 2 ? (frame.height - box.height) / 3 : MARGIN;
-      list.current?.scrollBy(box.top - frame.top - top);
+      const offset = scroller.current.scrollTop + box.top - frame.top - top;
+      goTo({ section: index, below: offset - topOf({ section: index, below: 0 }) });
     }
     delete root.dataset.instant;
     if (element && !words) {
@@ -146,28 +214,36 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
   };
 
   const step = (offset: number) => {
-    const next = prompts[Math.min(Math.max(prompt + offset, 0), prompts.length - 1)];
-    if (next) goTo(next.section, true);
+    // Keys can come faster than the page is drawn.
+    const current = jumped.current ? promptAt(jumped.current.section) : prompt;
+    const next = prompts[Math.min(Math.max(current + offset, 0), prompts.length - 1)];
+    if (next) goTo({ section: next.section, below: -MARGIN }, true);
   };
   useImperativeHandle(ref, () => ({ reveal, step }));
 
   useEffect(() => {
-    if (!target || !headHeight) return;
+    if (!target || !isLaidOut) return;
     void reveal(target.item, target.words).then(() => {
       setReady(true);
       setState({ target: null });
     });
     // The view belongs to the target: both are set for the same thread.
-  }, [target, headHeight]);
+  }, [target, isLaidOut]);
 
   const follow = (offset: number) => {
-    state.offset = offset;
-    const current = list.current?.findItemIndex(offset + 120) ?? 0;
-    const at = prompts.findLastIndex(({ section }) => section <= current);
-    onPrompt(Math.max(at, 0));
-    onTop(offset < 56);
     const element = scroller.current;
-    if (element) isAtEnd.current = offset + element.clientHeight > element.scrollHeight - 80;
+    const rows = list.current;
+    if (!element || !rows) return;
+    state.place = placeAt(offset);
+    onTop(offset < 56);
+    const end = element.scrollHeight - element.clientHeight;
+    isAtEnd.current = offset > end - 80;
+    if (stopGlide.current) return;
+    if (jumped.current && Math.abs(offset - reachable(jumped.current)) < 2) return;
+    jumped.current = null;
+    // The last prompts may be too close to the end to reach the top.
+    const isEnd = offset > end - 2;
+    onPrompt(promptAt(isEnd ? view.sections.length : rows.findItemIndex(offset + 120)));
   };
 
   return (
@@ -178,6 +254,11 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
           className="scroller thread-scroller"
           tabIndex={-1}
           onClick={followLink}
+          onWheel={stop}
+          onPointerDown={stop}
+          onKeyDown={(event) => {
+            if (!event.altKey && SCROLL_KEYS.includes(event.key)) stop();
+          }}
         >
           <div ref={headRef}>{head}</div>
           {headHeight > 0 && (
@@ -187,6 +268,7 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
               startMargin={headHeight}
               data={view.sections}
               bufferSize={600}
+              keepMounted={ahead}
               onScroll={follow}
             >
               {(section) => <SectionRow key={sectionId(section)} section={section} />}
@@ -195,7 +277,11 @@ export function Thread({ view, direction, head, prompt, onPrompt, onTop, ref }: 
           <div className="thread-end" />
         </div>
         {prompts.length > 1 && (
-          <Outline prompts={prompts} current={prompt} onSelect={(section) => goTo(section, true)} />
+          <Outline
+            prompts={prompts}
+            current={prompt}
+            onSelect={(section) => goTo({ section, below: -MARGIN }, true)}
+          />
         )}
       </div>
     </ReadingProvider>

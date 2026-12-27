@@ -183,6 +183,10 @@ each file with size and time.
 - `bindings/` is generated from the Rust types by `cargo test`.
 - `VirtualList` draws the session list. Its rows have known heights and are placed by transform, so
   that they glide when others leave. The thread uses `virtua`, which measures its rows.
+- A position in a thread is a `Place`: a section and the distance from its start. The height of a row is
+  a guess until it was on the screen, so pixels from the top do not lead back to the same place. `goTo`
+  in `Thread.tsx` is the only way to jump. `glide.ts` moves there like the browser would. The smooth
+  scrolling of `virtua` is not used, because it leaves the positions shifted.
 - What the reader opened in a thread lives in `reading.ts`, because rows are unmounted when they
   leave the screen.
 - Search words are marked with the CSS Custom Highlight API, which leaves the document alone.

@@ -6,14 +6,23 @@ import type { Section } from "../bindings/Section";
 import type { ThreadView } from "../bindings/ThreadView";
 
 /**
+ * A scroll position, as a distance from the start of a section. Pixels from the top mean
+ * another place as soon as rows above are measured or change.
+ */
+export interface Place {
+  section: number;
+  below: number;
+}
+
+/**
  * What the reader did with one thread: which parts are open, and the details loaded for
  * them. It lives outside the components because rows are unmounted when they scroll away.
  */
 export class ThreadState {
   readonly key: string;
   readonly thread: string;
-  /** Scroll offset to return to. */
-  offset: number | null = null;
+  /** Where to return to. */
+  place: Place | null = null;
   private open = new Set<string>();
   private details = new Map<number, BlockView[]>();
   /** The last request for each item that is still under way. */
