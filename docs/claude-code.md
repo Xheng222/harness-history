@@ -181,13 +181,14 @@ next to the message:
 { "type": "system", "subtype": "api_error", "error": { "formatted": "<text>", "message": "<text>" } }
 { "type": "custom-title", "customTitle": "<title>" }
 { "type": "ai-title", "aiTitle": "<title>" }        // ignored after a custom title
-{ "type": "cost-state", "totalCostUSD": 0.0 }
 ```
 
 - Retries of a failed request with the same text become one event with a count.
-- `api-request`, `call-started`, `queue-operation`, `last-prompt`, `session-owner`, `atis-latch` and
-  `file-history…` are recognized by the first bytes of the line and never parsed. They make up more
-  than a third of a typical file.
+- `api-request`, `call-started`, `queue-operation`, `last-prompt`, `session-owner`, `atis-latch`,
+  `file-history…` and `cost-state` are recognized by the first bytes of the line and never parsed. They
+  make up more than a third of a typical file.
+- `cost-state` has the costs that Claude Code counted. Many sessions have none, because it is written
+  only when Claude Code ends in order.
 
 ## Rewinds
 

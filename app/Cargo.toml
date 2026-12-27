@@ -14,6 +14,7 @@ hh-codex.workspace = true
 hh-core.workspace = true
 hh-library.workspace = true
 anyhow.workspace = true
+reqwest = { version = "0.13", default-features = false, features = ["gzip", "http2", "native-tls", "system-proxy"] }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }

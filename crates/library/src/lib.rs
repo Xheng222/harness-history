@@ -7,6 +7,7 @@ mod farewell;
 mod files;
 mod index;
 mod pack;
+mod prices;
 mod search;
 mod state;
 mod transit;
@@ -41,8 +42,10 @@ use hh_core::Context;
 use hh_core::HarnessInfo;
 use hh_core::LoadOptions;
 use hh_core::Millis;
+use hh_core::Request;
 use hh_core::Result;
 use hh_core::Source;
+use hh_core::Spending;
 use hh_core::Summary;
 use hh_core::Transcript;
 use hh_core::blob::Blob;
@@ -52,6 +55,10 @@ use index::Index;
 use index::thread_key;
 use pack::Pack;
 use pack::Thread;
+pub use prices::Cost;
+pub use prices::Download;
+pub use prices::PRICES_URL;
+use prices::Prices;
 use rayon::prelude::*;
 pub use search::Found;
 use search::Query;
@@ -79,6 +86,7 @@ pub struct Library {
     /// For the files of sessions that are deleted for good.
     erasing: PathBuf,
     state: Mutex<State>,
+    prices: Mutex<Arc<Prices>>,
     catalog: RwLock<Arc<Catalog>>,
     opened: Mutex<VecDeque<Arc<Opened>>>,
     /// Held while files move between a harness and the vault, and while the
@@ -109,6 +117,11 @@ pub struct Snapshot {
     pub stats: Stats,
     /// Days until a session in the trash is deleted for good.
     pub keep_days: Option<u32>,
+    /// Whether costs are estimated.
+    pub estimates: bool,
+    /// When the prices were last looked up.
+    #[ts(type = "number | null")]
+    pub prices_at: Option<Millis>,
 }
 
 /// What happened to one session in a batch.
@@ -192,6 +205,7 @@ impl Library {
             unpacked,
             erasing,
             state: Mutex::new(State::open(data)),
+            prices: Mutex::new(Arc::new(Prices::open(cache))),
             catalog: RwLock::default(),
             opened: Mutex::default(),
             changing: Mutex::default(),
@@ -219,12 +233,12 @@ impl Library {
         catalog.stats.problems.extend_from_slice(&self.unsettled);
         catalog.unreadable.extend_from_slice(&self.unsettled);
         let mut unpacked = HashSet::new();
-        for record in catalog.records.values() {
+        for record in catalog.records.values_mut() {
             let Some(pack) = &record.pack else {
                 continue;
             };
             unpacked.insert(self.unpacked_home(pack));
-            if let Err(error) = self.index_pack(record, pack) {
+            if let Err(error) = self.index_pack(&*record.adapter, pack, &mut record.threads) {
                 let problem = format!("{}: {error:#}", record.session);
                 catalog.stats.problems.push(problem);
             }
@@ -246,28 +260,47 @@ impl Library {
     }
 
     /// The search text of a session stays when it is packed. It is missing for
-    /// an imported pack or after the cache was deleted.
-    fn index_pack(&self, record: &Record, pack: &Pack) -> Result<()> {
-        let revision = record.adapter.info().revision;
-        let missing: Vec<(&Thread, String)> = record
-            .threads
-            .iter()
-            .map(|thread| (thread, thread_key(&record.harness, &thread.source)))
+    /// an imported pack or after the cache was deleted. Summaries in a pack can
+    /// be older than the adapter.
+    fn index_pack(&self, adapter: &dyn Adapter, pack: &Pack, threads: &mut [Thread]) -> Result<()> {
+        let revision = adapter.info().revision;
+        let mut missing: Vec<(&mut Thread, String)> = threads
+            .iter_mut()
+            .map(|thread| {
+                let key = thread_key(&pack.manifest.harness, &thread.source);
+                (thread, key)
+            })
             .filter(|(_, key)| self.index.get(key, revision).is_none())
             .collect();
         if missing.is_empty() {
             return Ok(());
         }
+        for (Thread { summary, .. }, _) in &mut missing {
+            // Unless the thread can be read again, nobody knows what these cost.
+            if summary.spending == Spending::default() {
+                summary.spending.add(Request {
+                    usage: summary.head.usage,
+                    ..Request::default()
+                });
+            }
+        }
         let scratch = self.scratch();
         let _ = fs::remove_dir_all(&scratch);
-        let adapter = pack.unpack(&*record.adapter, &scratch)?;
+        let adapter = pack.unpack(adapter, &scratch)?;
         let index = |sources: Vec<Source>| {
-            missing.into_iter().try_for_each(|(thread, key)| {
+            let mut all = Ok(());
+            for (thread, key) in missing {
                 let source = sources.iter().find(|source| source.id == thread.source.id);
-                let transcript = parse(&*adapter, source.context("a thread is missing")?)?;
-                let summary = Summary::of(&transcript);
-                self.index.put(&key, revision, summary, &transcript)
-            })
+                let source = source.context("a thread is missing");
+                let transcript = source.and_then(|source| parse(&*adapter, source));
+                // One that fails does not stop the others.
+                all = all.and(transcript.and_then(|transcript| {
+                    thread.summary = Summary::of(&transcript);
+                    self.index
+                        .put(&key, revision, thread.summary.clone(), &transcript)
+                }));
+            }
+            all
         };
         let result = adapter.discover().and_then(index);
         let _ = fs::remove_dir_all(&scratch);
@@ -280,12 +313,32 @@ impl Library {
 
     pub fn snapshot(&self) -> Snapshot {
         let catalog = self.catalog();
+        let mut sessions = catalog.sessions.clone();
+        if let Some(prices) = self.prices() {
+            for session in &mut sessions {
+                let threads = &catalog.records[&session.key].threads;
+                session.cost = prices.cost(threads.iter().map(|thread| &thread.summary.spending));
+            }
+        }
+        let State {
+            keep_days,
+            estimates,
+            ..
+        } = *self.state.lock().unwrap();
         Snapshot {
             harnesses: self.adapters.iter().map(|adapter| adapter.info()).collect(),
-            sessions: catalog.sessions.clone(),
+            sessions,
             stats: catalog.stats.clone(),
-            keep_days: self.state.lock().unwrap().keep_days,
+            keep_days,
+            estimates,
+            prices_at: self.prices.lock().unwrap().checked_at(),
         }
+    }
+
+    /// Prices for estimates, unless the user does not want any.
+    fn prices(&self) -> Option<Arc<Prices>> {
+        let estimates = self.state.lock().unwrap().estimates;
+        estimates.then(|| self.prices.lock().unwrap().clone())
     }
 
     // Reading
@@ -309,6 +362,7 @@ impl Library {
             &threads,
             &opened.source,
             &opened.transcript,
+            self.prices().as_deref(),
         ))
     }
 
@@ -725,11 +779,38 @@ impl Library {
     }
 
     pub fn set_keep_days(&self, days: Option<u32>) -> Result<()> {
+        self.decide(|state| state.keep_days = days)
+    }
+
+    pub fn set_estimates(&self, estimates: bool) -> Result<()> {
+        self.decide(|state| state.estimates = estimates)
+    }
+
+    /// A setting that cannot be saved is not used.
+    fn decide(&self, change: impl FnOnce(&mut State)) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         let mut changed = state.clone();
-        changed.keep_days = days;
+        change(&mut changed);
         changed.save()?;
         *state = changed;
+        Ok(())
+    }
+
+    /// Whether to look for new prices, which is never without the consent of
+    /// the user. Gives the tag of the table that is there already. With `now`
+    /// fresh prices are looked up again too.
+    pub fn prices_due(&self, now: bool) -> Option<Option<String>> {
+        let prices = self.prices()?;
+        (now || !prices.is_fresh()).then(|| prices.etag().map(str::to_owned))
+    }
+
+    /// Take over a new table, or note that the one that is there is current.
+    /// Does nothing when the user changed their mind during the download.
+    pub fn update_prices(&self, download: Option<Download>) -> Result<()> {
+        if let Some(prices) = self.prices() {
+            let updated = Arc::new(prices.updated(download)?);
+            *self.prices.lock().unwrap() = updated;
+        }
         Ok(())
     }
 

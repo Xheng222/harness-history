@@ -32,7 +32,7 @@ use crate::tools::{self};
 /// Record types that hold requests and bookkeeping, recognized without parsing
 /// the line. They make up more than a third of a typical file and have no
 /// `uuid`.
-const SKIPPED: [&[u8]; 7] = [
+const SKIPPED: [&[u8]; 8] = [
     b"api-request",
     b"call-started",
     b"queue-operation",
@@ -40,6 +40,7 @@ const SKIPPED: [&[u8]; 7] = [
     b"session-owner",
     b"atis-latch",
     b"file-history",
+    b"cost-state",
 ];
 
 pub fn load(source: &Source, options: LoadOptions) -> Result<Transcript> {
@@ -63,7 +64,6 @@ struct Record {
 enum Entry {
     /// Title and whether the user or host set it.
     Title(String, bool),
-    Cost(f64),
     Origin {
         cwd: Option<String>,
         branch: Option<String>,
@@ -116,7 +116,6 @@ impl Context<'_> {
             "system" => system(&line),
             "custom-title" => vec![Entry::Title(line.custom_title?, true)],
             "ai-title" => vec![Entry::Title(line.ai_title?, false)],
-            "cost-state" => vec![Entry::Cost(line.total_cost_usd?)],
             _ => Vec::new(),
         };
         let id = line.uuid.map(hash);
@@ -450,7 +449,6 @@ impl Timeline {
                 }
                 self.has_set_title |= set;
             }
-            Entry::Cost(cost) => self.head.cost_usd = Some(cost),
             Entry::Origin {
                 cwd,
                 branch,

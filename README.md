@@ -16,6 +16,8 @@ disk. It supports Claude Code and Codex.
   changes, interruptions and rewound branches are shown where they happened.
 - A side panel lists facts, tokens, sub agents and changed files. An outline of all prompts
   unfolds at the right edge.
+- On request it estimates what a session and each sub agent would cost by the current API prices. This
+  is not a bill: a subscription is paid in another way.
 
 **Search**
 
@@ -46,6 +48,13 @@ Claude Code deletes sessions by itself when they were not used for 30 days
 (`cleanupPeriodDays` in its settings). A session in the trash is safe from that. An old session
 that is restored counts as used on that day, so that it is not deleted right away.
 
+## Privacy
+
+Everything stays on the computer. There is no account and no server. The app uses the network only
+when cost estimates are turned on in the settings, which they are not at first: then it downloads a
+public [table of model prices](https://github.com/BerriAI/litellm) from GitHub, at most once a day
+unless asked for, and sends nothing about sessions.
+
 ## Shortcuts
 
 | Keys | Action |
@@ -66,8 +75,8 @@ The edges between the panels can be dragged. A double click sets the usual width
 | Path on Windows | Content |
 | --- | --- |
 | `%APPDATA%\dev.harness-history.app\vault` | The trash, one `.tar.zst` per session |
-| `%APPDATA%\dev.harness-history.app\state.json` | Settings of the trash |
-| `%LOCALAPPDATA%\dev.harness-history.app\index` | Search index, rebuilt when missing |
+| `%APPDATA%\dev.harness-history.app\state.json` | Settings of the trash and of costs |
+| `%LOCALAPPDATA%\dev.harness-history.app\index` | Search index and model prices, rebuilt when missing |
 
 Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or
 `~/.codex`. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.

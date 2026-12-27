@@ -35,6 +35,13 @@ export interface State {
   stats: Stats | null;
   /** Days until the trash deletes a session for good, or `null` to keep it. */
   keepDays: number | null;
+  /** Whether costs are estimated, and when the prices for that were looked up. */
+  estimates: boolean;
+  pricesAt: number | null;
+  /** Whether the app is looking for newer prices. */
+  pricing: boolean;
+  /** Why the last look failed. The prices from before stay in use. */
+  pricesError: string | null;
 
   place: Shelf;
   harness: string | null;
@@ -88,6 +95,10 @@ let state: State = {
   sessions: [],
   stats: null,
   keepDays: null,
+  estimates: false,
+  pricesAt: null,
+  pricing: false,
+  pricesError: null,
   place: "active",
   harness: null,
   project: null,

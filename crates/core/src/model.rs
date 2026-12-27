@@ -72,8 +72,6 @@ pub struct Head {
     /// Models in order of first use.
     pub models: Vec<String>,
     pub usage: Usage,
-    /// Only when the harness recorded it; never estimated.
-    pub cost_usd: Option<f64>,
     #[ts(type = "number | null")]
     pub started_at: Option<Millis>,
     #[ts(type = "number | null")]

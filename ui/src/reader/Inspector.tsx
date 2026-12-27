@@ -4,7 +4,16 @@ import type { AgentView } from "../bindings/AgentView";
 import type { ThreadView } from "../bindings/ThreadView";
 import type { Usage } from "../bindings/Usage";
 import { Tail } from "../components/Tail";
-import { baseName, count, duration, folderName, fullTime, modelName, size } from "../format";
+import {
+  baseName,
+  count,
+  duration,
+  folderName,
+  fullTime,
+  modelName,
+  money,
+  size,
+} from "../format";
 import { useText } from "../i18n";
 import { Icon } from "../icons";
 import { useStore } from "../store";
@@ -22,6 +31,7 @@ export function Inspector({ view, onJump }: Props) {
   if (!session) return null;
   const { head } = view;
   const isAgent = view.parents.length > 0;
+  const cost = isAgent ? view.cost : session.cost;
   const facts: [string, React.ReactNode][] = [
     [text.project, session.project && <Tail tip={session.project}>{session.project}</Tail>],
     [text.branch, session.branch],
@@ -31,7 +41,14 @@ export function Inspector({ view, onJump }: Props) {
     [text.updated, head.updated_at && fullTime(head.updated_at, language)],
     [text.size, size(session.bytes)],
     [text.packedSize, session.packed_bytes !== null && size(session.packed_bytes)],
-    [text.cost, head.cost_usd !== null && `$${head.cost_usd.toFixed(2)}`],
+    [
+      text.cost,
+      cost && (
+        <span data-tip={cost.is_partial ? text.partialCostTip : text.costTip}>
+          {money(cost, language)}
+        </span>
+      ),
+    ],
   ];
   return (
     <aside className="inspector scroller">
@@ -165,6 +182,7 @@ function AgentRow({ view, agent }: { view: ThreadView; agent: AgentView }) {
   const facts = [
     agent.model && modelName(agent.model),
     text.steps(agent.tools),
+    agent.cost && money(agent.cost, language),
     start && end && duration(end - start, language),
     agent.kind,
   ].filter(Boolean);

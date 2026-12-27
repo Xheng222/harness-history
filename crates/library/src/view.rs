@@ -7,6 +7,8 @@ use serde::Serialize;
 use ts_rs::TS;
 
 use crate::pack::Thread;
+use crate::prices::Cost;
+use crate::prices::Prices;
 
 /// Longest text of a detail block that is rendered at once, in bytes.
 const DETAIL_LIMIT: usize = 200 << 10;
@@ -22,6 +24,7 @@ pub struct ThreadView {
     /// Threads above this one, main thread first.
     pub parents: Vec<Crumb>,
     pub head: Head,
+    pub cost: Option<Cost>,
     pub path: String,
     /// Every sub agent of the session.
     pub agents: Vec<AgentView>,
@@ -49,6 +52,7 @@ pub struct AgentView {
     pub tools: u32,
     #[ts(type = "number")]
     pub tokens: u64,
+    pub cost: Option<Cost>,
     #[ts(type = "number | null")]
     pub started_at: Option<Millis>,
     #[ts(type = "number | null")]
@@ -221,7 +225,13 @@ impl ImageAddress {
 }
 
 impl ThreadView {
-    pub fn new(key: &str, threads: &[Thread], source: &Source, transcript: &Transcript) -> Self {
+    pub fn new(
+        key: &str,
+        threads: &[Thread],
+        source: &Source,
+        transcript: &Transcript,
+        prices: Option<&Prices>,
+    ) -> Self {
         let cwd = transcript.head.cwd.as_deref();
         let items: Vec<ItemView> = transcript
             .items
@@ -238,8 +248,9 @@ impl ThreadView {
             agent: source.agent.clone(),
             parents: parents(threads, source),
             head: transcript.head.clone(),
+            cost: prices.and_then(|prices| prices.cost([&transcript.spending])),
             path: source.path.to_string_lossy().into_owned(),
-            agents: agents(threads),
+            agents: agents(threads, prices),
             sections: sections(&transcript.items),
             files: files(&transcript.items, cwd),
             items,
@@ -275,7 +286,7 @@ fn parents(threads: &[Thread], source: &Source) -> Vec<Crumb> {
     crumbs
 }
 
-fn agents(threads: &[Thread]) -> Vec<AgentView> {
+fn agents(threads: &[Thread], prices: Option<&Prices>) -> Vec<AgentView> {
     let agents = threads.iter().filter_map(|Thread { source, summary }| {
         Some(AgentView {
             thread: source.id.clone(),
@@ -285,6 +296,7 @@ fn agents(threads: &[Thread]) -> Vec<AgentView> {
             model: summary.head.models.last().cloned(),
             tools: summary.tools,
             tokens: summary.head.usage.total(),
+            cost: prices.and_then(|prices| prices.cost([&summary.spending])),
             started_at: summary.head.started_at,
             updated_at: summary.head.updated_at,
         })

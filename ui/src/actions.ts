@@ -17,9 +17,10 @@ export const findSession = (key: string | null) =>
 
 function show(snapshot: Snapshot) {
   const { sessions, harnesses, stats, keep_days: keepDays } = snapshot;
+  const { estimates, prices_at: pricesAt } = snapshot;
   const known = new Set(sessions.map((session) => session.key));
   const selected = new Set([...getState().selected].filter((key) => known.has(key)));
-  setState({ sessions, harnesses, stats, keepDays, selected, loaded: true });
+  setState({ sessions, harnesses, stats, keepDays, estimates, pricesAt, selected, loaded: true });
 }
 
 let asked = 0;
@@ -41,6 +42,7 @@ export async function start() {
   void attempt(async () => {
     if (await api.emptyExpired()) await follow();
   });
+  void lookForPrices(false);
 }
 
 export const refresh = () => attempt(() => update(api.refresh));
@@ -52,23 +54,35 @@ async function follow() {
   const after = findSession(getState().opened);
   if (getState().query) void search();
   if (before && after && (before.bytes !== after.bytes || before.updated_at !== after.updated_at)) {
-    const { view } = getState();
-    if (!view) return;
-    const next = await api.thread(view.key, view.thread).catch(() => null);
-    // The reader may have moved on in the meantime.
-    if (next && getState().view === view) setState({ view: next });
+    await reread();
   }
+}
+
+let reading = 0;
+
+async function reread() {
+  const { view } = getState();
+  if (!view) return;
+  const ticket = ++reading;
+  const next = await api.thread(view.key, view.thread).catch(() => null);
+  // The reader may have moved on in the meantime.
+  const { view: now } = getState();
+  const isShown = now?.key === view.key && now.thread === view.thread;
+  if (next && isShown && ticket === reading) setState({ view: next });
 }
 
 // Reading
 
 let request = 0;
+/** Changes with the costs of all sessions, so that an answer from before is noticed. */
+let costs = 0;
 
 export async function open(key: string, thread: string | null = null, target?: Target) {
   const { view } = getState();
   const isShown = view?.key === key && view.thread === (thread ?? findSession(key)?.id);
   const aim = { target: target ?? null, finding: target?.words || null };
   const ticket = ++request;
+  const before = costs;
   setState(isShown ? { opened: key, ...aim } : { opened: key });
   if (isShown) return;
   await attempt(async () => {
@@ -83,6 +97,7 @@ export async function open(key: string, thread: string | null = null, target?: T
     const isAbove = view?.parents.some((parent) => parent.thread === next.thread);
     const direction = !isSameSession ? "side" : isBelow ? "down" : isAbove ? "up" : "side";
     setState({ view: next, direction, ...aim });
+    if (before !== costs) void reread();
   });
 }
 
@@ -317,6 +332,43 @@ export async function setKeepDays(days: number | null) {
       throw error;
     }),
   );
+}
+
+export async function setEstimates(estimates: boolean) {
+  const before = getState().estimates;
+  setState({ estimates });
+  await attempt(async () => {
+    await api.setEstimates(estimates).catch((error) => {
+      setState({ estimates: before });
+      throw error;
+    });
+    await showCosts();
+    if (estimates) await lookForPrices(false);
+  });
+}
+
+export const updatePrices = () => lookForPrices(true);
+
+let looking = 0;
+
+/** Get newer prices, now or when the last look was long ago. The settings tell how it went. */
+async function lookForPrices(now: boolean) {
+  if (!getState().estimates) return;
+  const ticket = ++looking;
+  setState({ pricing: true, pricesError: null });
+  let pricesError: string | null = null;
+  try {
+    if (await api.updatePrices(now)) await showCosts();
+  } catch (error) {
+    pricesError = String(error);
+  }
+  if (ticket === looking) setState({ pricing: false, pricesError });
+}
+
+async function showCosts() {
+  costs += 1;
+  await update(api.snapshot);
+  await reread();
 }
 
 // Feedback

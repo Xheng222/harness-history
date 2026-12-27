@@ -67,8 +67,6 @@ pub struct Line<'a> {
     pub custom_title: Option<String>,
     #[serde(default)]
     pub ai_title: Option<String>,
-    #[serde(default, rename = "totalCostUSD")]
-    pub total_cost_usd: Option<f64>,
 }
 
 #[derive(Deserialize)]

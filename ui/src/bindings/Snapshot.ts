@@ -7,4 +7,12 @@ export type Snapshot = { harnesses: Array<HarnessInfo>, sessions: Array<Session>
 /**
  * Days until a session in the trash is deleted for good.
  */
-keep_days: number | null, };
+keep_days: number | null, 
+/**
+ * Whether costs are estimated.
+ */
+estimates: boolean, 
+/**
+ * When the prices were last looked up.
+ */
+prices_at: number | null, };

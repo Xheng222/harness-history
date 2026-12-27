@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod prices;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -78,6 +79,8 @@ fn main() {
             commands::back_up,
             commands::import,
             commands::set_keep_days,
+            commands::set_estimates,
+            commands::update_prices,
             commands::export_markdown,
             commands::reveal,
             commands::open_link,

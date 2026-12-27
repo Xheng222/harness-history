@@ -18,6 +18,8 @@ pub struct State {
     /// Days until a session in the trash is deleted for good. Without them
     /// everything is kept.
     pub keep_days: Option<u32>,
+    /// Estimate costs, which needs a table of prices from the internet.
+    pub estimates: bool,
 }
 
 impl State {

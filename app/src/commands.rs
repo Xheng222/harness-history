@@ -17,8 +17,11 @@ use hh_library::Snapshot;
 use hh_library::ThreadView;
 use tauri::AppHandle;
 use tauri::State;
+use tauri::async_runtime::Mutex;
 use tauri::ipc::Channel;
 use tauri_plugin_opener::OpenerExt;
+
+use crate::prices;
 
 type Shared<'a> = State<'a, Arc<Library>>;
 type Reply<T> = Result<T, String>;
@@ -132,6 +135,26 @@ pub fn import(library: Shared, paths: Vec<PathBuf>) -> Reply<Vec<Outcome>> {
 #[tauri::command(async)]
 pub fn set_keep_days(library: Shared, days: Option<u32>) -> Reply<()> {
     reply(|| library.set_keep_days(days))
+}
+
+#[tauri::command(async)]
+pub fn set_estimates(library: Shared, estimates: bool) -> Reply<()> {
+    reply(|| library.set_estimates(estimates))
+}
+
+/// Look for new prices, unless the user does not want estimates or has fresh
+/// ones. Returns whether it looked.
+#[tauri::command]
+pub async fn update_prices(library: Shared<'_>, now: bool) -> Reply<bool> {
+    // One after the other, so that an old answer never replaces a new one.
+    static TURN: Mutex<()> = Mutex::const_new(());
+    let _turn = TURN.lock().await;
+    let Some(known) = library.prices_due(now) else {
+        return Ok(false);
+    };
+    let is_wanted = || library.prices_due(true).is_some();
+    let download = prices::download(known, is_wanted).await;
+    reply(|| library.update_prices(download?)).map(|()| true)
 }
 
 #[tauri::command(async)]

@@ -1,3 +1,4 @@
+import type { Cost } from "./bindings/Cost";
 import type { Language } from "./i18n";
 import { translate } from "./i18n";
 
@@ -75,6 +76,12 @@ export function size(bytes: number) {
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 /** `1.2M` in every language. */
 export const count = (value: number) => compact.format(value);
+
+/** An estimate, or the least it was when some prices are unknown. */
+export function money({ usd, is_partial: isPartial }: Cost, language: Language) {
+  const amount = `$${usd.toFixed(usd < 0.01 ? 4 : 2)}`;
+  return isPartial ? translate(language).atLeast(amount) : `≈ ${amount}`;
+}
 
 /** Last part of a path. */
 export const baseName = (path: string) => path.split(/[\\/]/).findLast(Boolean) ?? path;

@@ -30,7 +30,7 @@ tried out:
 ```sh
 export CLAUDE_CONFIG_DIR=/path/to/copy/claude
 export CODEX_HOME=/path/to/copy/codex
-export HARNESS_HISTORY_DATA=/path/to/data      # vault, state, index
+export HARNESS_HISTORY_DATA=/path/to/data      # vault, state, index, prices
 target/quick/harness-history.exe
 ```
 
@@ -92,6 +92,7 @@ What an adapter has to get right beyond the text of its threads:
 - `base` names a thread of another session whose file is needed.
 - `traces` is needed when the harness keeps databases about its sessions. The harness deletes from them,
   never the adapter.
+- `spending` adds up to `Head::usage`, and every request in it has its own model and prompt length.
 - `footprint` gives the same answer after a session was unpacked into an empty home. Restoring and
   importing check this.
 
@@ -101,6 +102,7 @@ What an adapter has to get right beyond the text of its threads:
 | --- | --- | --- |
 | `revision` in `HarnessInfo` | `load` gives another result for the same file | Threads of this harness are indexed again |
 | `VERSION` in `crates/library/src/index.rs` | The layout of the index changes | The index is rebuilt |
+| `VERSION` in `crates/library/src/prices.rs` | The table of prices is read in another way | It is downloaded again |
 | `FORMAT` in `crates/library/src/pack.rs` | The layout of packs changes | Older apps refuse the pack. Existing packs still have to be read |
 | `version` in `Cargo.toml` | Release | Version of the app and its installer |
 
@@ -154,5 +156,6 @@ it, and more sizes than the app needs. They are inputs of the build.
 | The trash is not emptied | A file in the vault or a thread cannot be read. The settings name it |
 | A session of Codex cannot be deleted for good | The message tells why: Codex is using it, is still indexing, or is too old. The session stays in the trash |
 | `.harness-history` in a harness home | A move was interrupted. The next start finishes or undoes it |
+| A session has no cost, or "at least" one | The price table does not know its models, or some of them |
 | New Codex titles appear late | Its database is read without the write ahead log, so that nothing is written there |
 | `linker stdout` warning in a debug build | Harmless output of the MSVC linker |

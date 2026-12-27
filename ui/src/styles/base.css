@@ -676,8 +676,20 @@ del {
   font-size: 12px;
 }
 
-.setting .button {
+.setting .button,
+.setting .segments {
   flex: none;
+}
+
+.prices {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.prices em {
+  color: var(--bad);
+  font-style: normal;
 }
 
 .shortcuts,

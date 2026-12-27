@@ -24,6 +24,7 @@ use hh_core::Source;
 use hh_core::Traces;
 use hh_core::Transcript;
 use hh_core::blob::Blob;
+use hh_library::Download;
 use hh_library::Library;
 use hh_library::Outcome;
 use hh_library::Refusal;
@@ -1005,4 +1006,102 @@ fn records_of_a_thread_that_another_session_has_too_are_kept() {
     assert!(outcomes.iter().all(|outcome| outcome.error.is_none()));
     assert_eq!([outcomes[0].leftover, outcomes[1].leftover], [true, false]);
     assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+}
+
+fn table() -> Download {
+    let table = serde_json::json!({
+        "claude-opus-5-6": { "input_cost_per_token": 2.0, "output_cost_per_token": 10.0 }
+    });
+    Download {
+        etag: Some("one".into()),
+        bytes: serde_json::to_vec(&table).unwrap(),
+    }
+}
+
+#[test]
+fn costs_are_estimated_only_when_the_user_wants_it() {
+    let fixture = Fixture::new();
+    let library = &fixture.library;
+    // A download that comes too late is dropped.
+    library.update_prices(Some(table())).unwrap();
+    assert_eq!(library.snapshot().prices_at, None);
+    library.set_estimates(true).unwrap();
+    library.update_prices(Some(table())).unwrap();
+    library.set_estimates(false).unwrap();
+    for now in [false, true] {
+        assert_eq!(library.prices_due(now), None);
+    }
+    let key = fixture.session().key;
+    let view = library.thread(&key, None).unwrap();
+    let costs = [fixture.session().cost, view.cost, view.agents[0].cost];
+    assert_eq!(costs, [None; 3]);
+
+    library.set_estimates(true).unwrap();
+    assert_eq!(library.prices_due(false), None);
+    assert_eq!(library.prices_due(true), Some(Some("one".into())));
+    let view = library.thread(&key, None).unwrap();
+    let agent = library.thread(&key, Some(&view.agents[0].thread)).unwrap();
+    let costs = [
+        fixture.session().cost,
+        view.cost,
+        view.agents[0].cost,
+        agent.cost,
+    ];
+    // Two requests of the main thread and one of the agent, each 10 × 2 and
+    // 5 × 10.
+    let usd = costs.map(|cost| cost.unwrap().usd);
+    assert_eq!(usd, [210.0, 140.0, 70.0, 70.0]);
+}
+
+#[test]
+fn prices_are_looked_up_at_once_when_there_are_none() {
+    let fixture = Fixture::new();
+    fixture.library.set_estimates(true).unwrap();
+    assert_eq!(fixture.library.prices_due(false), Some(None));
+    assert_eq!(fixture.session().cost, None);
+    assert_eq!(fixture.library.snapshot().prices_at, None);
+}
+
+/// Costs of a session in the trash that an app without estimates has put there,
+/// at the first and at the second start.
+fn costs_of_an_old_pack(change: impl FnOnce(&mut Vec<serde_json::Value>)) -> [(f64, bool); 2] {
+    let fixture = Fixture::new();
+    fixture.library.set_estimates(true).unwrap();
+    fixture.library.update_prices(Some(table())).unwrap();
+    fixture.library.discard(&fixture.key(), |_| {}).unwrap();
+    let path = fixture.packs().remove(0);
+    let old = repack(
+        &fs::read(&path).unwrap(),
+        |manifest| {
+            let threads = manifest["threads"].as_array_mut().unwrap();
+            for thread in &mut *threads {
+                let summary = thread["summary"].as_object_mut().unwrap();
+                assert!(summary.remove("spending").is_some());
+            }
+            change(threads);
+        },
+        None,
+    );
+    fs::write(&path, old).unwrap();
+    fs::remove_file(fixture.folder.path().join("cache/index.json")).unwrap();
+
+    [(); 2].map(|()| {
+        let library = open(fixture.folder.path());
+        library.refresh().unwrap();
+        let sessions = library.snapshot().sessions;
+        let session = sessions.iter().find(|session| session.id == SESSION);
+        let cost = session.unwrap().cost.unwrap();
+        (cost.usd, cost.is_partial)
+    })
+}
+
+#[test]
+fn a_pack_of_an_older_app_has_a_cost_too() {
+    assert_eq!(costs_of_an_old_pack(|_| {}), [(210.0, false); 2]);
+    let costs = costs_of_an_old_pack(|threads| {
+        let mut gone = threads[1].clone();
+        gone["source"]["id"] = format!("{SESSION}/agent-gone").into();
+        threads.insert(0, gone);
+    });
+    assert_eq!(costs, [(210.0, true); 2]);
 }

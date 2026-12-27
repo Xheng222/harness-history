@@ -85,6 +85,28 @@ finds parts of words in any language.
 
 Tool input and output are included up to 64 KB each.
 
+## Costs
+
+A cost is an estimate from tokens and public API prices. What a harness records about costs itself is
+not read, so all sessions are measured the same way.
+
+An adapter gives the tokens of a thread as `Spending`: added up by model, by fast or priority mode, and by
+the length of the prompt, since these decide the price. They are part of the summary in the index. The
+prices are applied when the page asks for sessions (`Prices::cost`), so new prices need no new index.
+
+- Everything is off until the user turns it on. Before that no cost is computed and nothing is
+  downloaded: `Library::prices_due` is the only way to a download and answers with nothing.
+- The table comes from LiteLLM on GitHub (`app/src/prices.rs`). This is the only network request of the
+  app. It carries nothing but the tag of the table that is there already. It happens at the start when
+  the last one was more than a day ago, when estimates are turned on, and when the user asks for it.
+- Downloads run one after the other. One that fails, has no prices in it, or ends after estimates were
+  turned off leaves the old table in place. Prices that make no sense count as missing.
+- `Cost::is_partial` says that a cost is the least it can be: tokens of a model without a known price are
+  left out, and fast requests of a model without a fast price count as normal ones. When no price is
+  known at all, there is no cost.
+- Old sessions are estimated by the prices of today. Requests that a harness does not write into the
+  thread are missing.
+
 ## Keeping
 
 The rule behind everything here: **at every moment a complete copy of the session exists, either in
@@ -144,8 +166,9 @@ them; every other error is shown as it is.
 | | Content | When it is lost |
 | --- | --- | --- |
 | `vault/` | Packs in `trash/` | Deleted sessions cannot be restored |
-| `state.json` | Days until a session in the trash is deleted | Everything in the trash is kept |
+| `state.json` | Days until a session in the trash is deleted, whether costs are estimated | Everything in the trash is kept, and there are no estimates |
 | `index/` in the cache | Summaries, search text, unpacked sessions | Rebuilt |
+| `index/prices.json` | Prices of models | Downloaded again when estimates are on |
 
 A pack is a tar in zstd: `manifest.json`, then the files below `home/` with the paths they had in the
 harness home. The manifest names the harness, the session, the threads with their summaries, and

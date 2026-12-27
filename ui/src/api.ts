@@ -47,6 +47,9 @@ export const api = {
     batch("back_up", { keys, folder }, onProgress),
   import: (paths: string[]) => invoke<Outcome[]>("import", { paths }),
   setKeepDays: (days: number | null) => invoke<void>("set_keep_days", { days }),
+  setEstimates: (estimates: boolean) => invoke<void>("set_estimates", { estimates }),
+  /** Uses the network, but only while estimates are on. Whether it looked for prices. */
+  updatePrices: (now: boolean) => invoke<boolean>("update_prices", { now }),
   exportMarkdown: (key: string, thread: string, path: string) =>
     invoke<void>("export_markdown", { key, thread, path }),
 

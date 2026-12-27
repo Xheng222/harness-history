@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 import * as actions from "../actions";
+import { fullTime } from "../format";
 import { type Language, useText } from "../i18n";
 import { Icon } from "../icons";
 import { type Theme, setState, useStore } from "../store";
@@ -58,6 +59,7 @@ export function SettingsDialog() {
   const theme = useStore((state) => state.theme);
   const language = useStore((state) => state.language);
   const keepDays = useStore((state) => state.keepDays);
+  const estimates = useStore((state) => state.estimates);
   const problems = useStore((state) => state.stats?.problems);
   const close = () => setState({ settings: false });
 
@@ -75,6 +77,10 @@ export function SettingsDialog() {
     [30, text.days(30)],
     [90, text.days(90)],
     [null, text.forever],
+  ];
+  const switches: [boolean, string][] = [
+    [false, text.off],
+    [true, text.on],
   ];
   const keys: [string, string][] = [
     ["Ctrl K", text.keySearch],
@@ -106,6 +112,18 @@ export function SettingsDialog() {
         options={days}
         value={keepDays}
         onChange={(days) => void actions.setKeepDays(days)}
+      />
+      <Choice
+        label={text.estimates}
+        note={
+          <>
+            {text.estimatesBody}
+            {estimates && <Prices />}
+          </>
+        }
+        options={switches}
+        value={estimates}
+        onChange={(estimates) => void actions.setEstimates(estimates)}
       />
       <div className="setting">
         <span>
@@ -146,16 +164,40 @@ export function SettingsDialog() {
   );
 }
 
-function Choice<T extends string | number | null>(props: {
+/** How old the prices are. */
+function Prices() {
+  const text = useText();
+  const language = useStore((state) => state.language);
+  const at = useStore((state) => state.pricesAt);
+  const isLooking = useStore((state) => state.pricing);
+  const error = useStore((state) => state.pricesError);
+  const age = at ? text.pricesAt(fullTime(at, language)) : text.noPrices;
+  return (
+    <span className="prices">
+      {isLooking ? text.pricing : error ? <em data-tip={error}>{text.pricesFailed}</em> : age}
+      {!isLooking && (
+        <button type="button" className="link" onClick={() => void actions.updatePrices()}>
+          {text.updateNow}
+        </button>
+      )}
+    </span>
+  );
+}
+
+function Choice<T extends string | number | boolean | null>(props: {
   label: string;
+  note?: ReactNode;
   options: [T, string][];
   value: T;
   onChange: (value: T) => void;
 }) {
-  const { label, options, value, onChange } = props;
+  const { label, note, options, value, onChange } = props;
   return (
     <div className="setting">
-      <span>{label}</span>
+      <span>
+        {label}
+        {note && <small>{note}</small>}
+      </span>
       <Glide className="segments" active={String(value)}>
         {options.map(([id, name]) => (
           <button

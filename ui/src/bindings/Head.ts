@@ -25,8 +25,4 @@ client: string | null,
 /**
  * Models in order of first use.
  */
-models: Array<string>, usage: Usage, 
-/**
- * Only when the harness recorded it; never estimated.
- */
-cost_usd: number | null, started_at: number | null, updated_at: number | null, };
+models: Array<string>, usage: Usage, started_at: number | null, updated_at: number | null, };

@@ -25,6 +25,7 @@ use crate::index::Index;
 use crate::index::thread_key;
 use crate::pack::Pack;
 use crate::pack::Thread;
+use crate::prices::Cost;
 use crate::vault::Shelf;
 use crate::vault::Vault;
 
@@ -59,7 +60,9 @@ pub struct Session {
     pub delta: Delta,
     /// Tokens of the main thread and all sub agents.
     pub usage: Usage,
-    pub cost_usd: Option<f64>,
+    /// Of the same tokens. Prices change on their own, so `Library::snapshot`
+    /// fills it in.
+    pub cost: Option<Cost>,
     /// Size on disk of everything the session owns.
     #[ts(type = "number")]
     pub bytes: u64,
@@ -459,7 +462,7 @@ impl Session {
                 .count() as u32,
             delta,
             usage,
-            cost_usd: head.cost_usd,
+            cost: None,
             bytes,
             packed_bytes: record.pack.as_ref().map(|pack| pack.bytes),
             // The id becomes part of a command, so it must not mean anything to a shell.
