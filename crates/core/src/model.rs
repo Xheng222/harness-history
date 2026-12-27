@@ -4,6 +4,8 @@ use serde::Deserialize;
 use serde::Serialize;
 use ts_rs::TS;
 
+use crate::Spending;
+
 /// Milliseconds since the Unix epoch.
 pub type Millis = i64;
 
@@ -48,6 +50,8 @@ pub struct Agent {
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
     pub head: Head,
+    /// Adds up to `Head::usage`.
+    pub spending: Spending,
     pub items: Vec<Item>,
 }
 
@@ -79,7 +83,7 @@ pub struct Head {
 /// Token totals. The fields do not overlap: the full prompt is `input +
 /// cache_read + cache_write`, and `reasoning` is the part of `output` spent on
 /// it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Usage {
     #[ts(type = "number")]
@@ -393,6 +397,9 @@ impl FileDiff {
 #[ts(export)]
 pub struct Summary {
     pub head: Head,
+    #[serde(default)]
+    #[ts(skip)]
+    pub spending: Spending,
     /// Start of the first prompt on one line.
     pub preview: String,
     pub prompts: u32,
@@ -404,6 +411,7 @@ impl Summary {
     pub fn of(transcript: &Transcript) -> Self {
         let mut summary = Self {
             head: transcript.head.clone(),
+            spending: transcript.spending.clone(),
             ..Self::default()
         };
         for item in transcript.items.iter().filter(|item| !item.superseded) {

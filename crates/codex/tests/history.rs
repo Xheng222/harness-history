@@ -64,7 +64,9 @@ fn tree(adapter: &Codex) -> Vec<Source> {
 }
 
 fn read(adapter: &Codex, source: &Source) -> Transcript {
-    adapter.load(source, LoadOptions::default()).unwrap()
+    let t = adapter.load(source, LoadOptions::default()).unwrap();
+    assert_eq!(t.spending.total(), t.head.usage);
+    t
 }
 
 fn call<'a>(t: &'a Transcript, id: &str) -> (&'a Item, &'a ToolCall) {
@@ -639,23 +641,246 @@ fn compressed_rollout_can_be_archived_after_each_read() {
     disk::open_alone(&path).unwrap();
 }
 
+fn tokens(total: u64, last: u64) -> Value {
+    json!({"type":"token_usage_record","payload":{
+        "thread_token_usage":{"input_tokens":total},
+        "usage":{"input_tokens":last}
+    }})
+}
+
+fn count(total: u64) -> Value {
+    event(json!({"type":"token_count","info":{"total_token_usage":{"input_tokens":total}}}))
+}
+
+fn settings(values: Value) -> Value {
+    event(json!({"type":"thread_settings_applied","thread_settings":values}))
+}
+
+fn shares(t: &Transcript) -> Vec<(&str, bool, u64, u64)> {
+    t.spending
+        .shares()
+        .iter()
+        .map(|share| {
+            let r = &share.sum;
+            assert_eq!(r.hour_write, 0);
+            (r.model.as_str(), r.fast, share.above, r.usage.total())
+        })
+        .collect()
+}
+
+#[test]
+fn spending_uses_the_model_tier_and_prompt_length_of_each_request() {
+    let (_dir, a) = home();
+    let mut other = tokens(320_000, 160_000);
+    other["payload"]["model"] = json!("large");
+    let mut long = tokens(752_001, 272_001);
+    long["payload"]["usage"]["cached_input_tokens"] = json!(240_000);
+    long["payload"]["thread_token_usage"]["cached_input_tokens"] = json!(240_000);
+    write(
+        &a,
+        "models",
+        &[
+            meta("models"),
+            json!({"type":"turn_context","payload":{"model":"small"}}),
+            count(900_000),
+            tokens(160_000, 160_000),
+            settings(json!({"service_tier":"priority"})),
+            other,
+            settings(json!({"service_tier":"default"})),
+            tokens(480_000, 160_000),
+            long,
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(t.head.usage.total(), 752_001);
+    assert_eq!(t.head.usage.cache_read, 240_000);
+    assert_eq!(
+        shares(&t),
+        [
+            ("small", false, 128_000, 320_000),
+            ("large", true, 128_000, 160_000),
+            ("small", false, 272_000, 272_001),
+        ]
+    );
+}
+
+#[test]
+fn each_settings_snapshot_replaces_the_previous_tier() {
+    let (_dir, a) = home();
+    let mut unknown = tokens(150, 50);
+    unknown["payload"]["model"] = json!("other");
+    write(
+        &a,
+        "tiers",
+        &[
+            meta("tiers"),
+            json!({"type":"turn_context","payload":{"model":"small"}}),
+            settings(json!({"service_tier":"fast"})),
+            tokens(10, 10),
+            settings(json!({"model":"small"})),
+            tokens(30, 20),
+            settings(json!({"service_tier":"priority"})),
+            tokens(60, 30),
+            settings(json!({"model":"small","service_tier":null})),
+            tokens(100, 40),
+            settings(json!({"service_tier":"future"})),
+            unknown,
+            settings(json!({"service_tier":"default"})),
+            tokens(210, 60),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(
+        shares(&t),
+        [
+            ("small", true, 0, 40),
+            ("small", false, 0, 120),
+            ("", false, 0, 50),
+        ]
+    );
+}
+
+#[test]
+fn older_counters_charge_only_the_growth_under_the_current_model() {
+    let (_dir, a) = home();
+    write(
+        &a,
+        "old",
+        &[
+            meta("old"),
+            count(15),
+            json!({"type":"turn_context","payload":{"model":"first"}}),
+            count(150_015),
+            count(300_015),
+            event(json!({"type":"model_changed","to_model":"second"})),
+            count(300_015),
+            count(300_065),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(t.head.usage.input, 300_065);
+    assert_eq!(
+        shares(&t),
+        [
+            ("", false, 0, 15),
+            ("first", false, 128_000, 300_000),
+            ("second", false, 0, 50)
+        ]
+    );
+}
+
+#[test]
+fn a_gap_in_the_totals_stays_separate_from_known_requests() {
+    let (_dir, a) = home();
+    write(
+        &a,
+        "gap",
+        &[
+            meta("gap"),
+            json!({"type":"turn_context","payload":{"model":"first"}}),
+            count(160_000),
+            event(json!({"type":"model_changed","to_model":"second"})),
+            tokens(320_000, 160_000),
+            tokens(640_000, 160_000),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(t.head.usage.input, 640_000);
+    assert_eq!(
+        shares(&t),
+        [
+            ("first", false, 128_000, 160_000),
+            ("second", false, 128_000, 320_000),
+            ("", false, 128_000, 160_000),
+        ]
+    );
+}
+
+#[test]
+fn last_token_usage_separates_an_older_request_from_a_gap() {
+    let (_dir, a) = home();
+    let mut after_gap = count(480_000);
+    after_gap["payload"]["info"]["last_token_usage"] = json!({"input_tokens":160_000});
+    write(
+        &a,
+        "old",
+        &[
+            meta("old"),
+            json!({"type":"turn_context","payload":{"model":"small"}}),
+            count(160_000),
+            after_gap,
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(
+        shares(&t),
+        [
+            ("small", false, 128_000, 320_000),
+            ("", false, 128_000, 160_000),
+        ]
+    );
+}
+
+#[test]
+fn a_counter_reset_keeps_the_usage_of_each_model() {
+    let (_dir, a) = home();
+    write(
+        &a,
+        "restart",
+        &[
+            meta("restart"),
+            json!({"type":"turn_context","payload":{"model":"old"}}),
+            count(100),
+            json!({"type":"turn_context","payload":{"model":"new"}}),
+            count(30),
+            count(40),
+        ],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(t.head.usage.input, 140);
+    assert_eq!(shares(&t), [("old", false, 0, 100), ("new", false, 0, 40)]);
+}
+
+#[test]
+fn a_fork_subtracts_inherited_tokens_only_before_a_reset() {
+    let (_dir, a) = home();
+    let mut head = meta("fork");
+    head["payload"]["forked_from_id"] = json!("base");
+    write(
+        &a,
+        "fork",
+        &[head, tokens(110, 10), tokens(0, 0), tokens(20, 20)],
+    );
+    let t = read(&a, &tree(&a)[0]);
+    assert_eq!(t.head.usage.input, 30);
+}
+
 #[test]
 fn replay_and_cumulative_usage_do_not_leak_into_a_fork() {
     let (_dir, a) = home();
     let mut head = meta("fork");
     head["payload"]["forked_from_id"] = json!("base");
     head["payload"]["forked_from_ordinal_exclusive"] = json!(3);
-    let tokens = |n| json!({"type":"token_usage_record","payload":{"thread_id":"fork","usage":{"input_tokens":10,"output_tokens":5},"thread_token_usage":{"input_tokens":n,"output_tokens":n/2}}});
+    let fork_usage = |n| {
+        json!({"type":"token_usage_record","payload":{
+            "thread_id":"fork","usage":{"input_tokens":10,"output_tokens":5},
+            "thread_token_usage":{"input_tokens":n,"output_tokens":n/2}
+        }})
+    };
     let mut rows = vec![
         head,
         user("Inherited"),
-        tokens(100),
+        fork_usage(100),
         user("New question"),
-        tokens(110),
-        tokens(110),
+        json!({"type":"turn_context","payload":{"model":"branch"}}),
+        fork_usage(110),
+        fork_usage(110),
         json!({"type":"compacted","payload":{"message":""}}),
-        event(json!({"type":"token_count","info":{"total_token_usage":{"input_tokens":9000}}})),
-        tokens(120),
+        count(9000),
+        fork_usage(120),
+        json!({"type":"token_usage_record","payload":{
+            "thread_id":"base","thread_token_usage":{"input_tokens":500}
+        }}),
     ];
     for (i, row) in rows.iter_mut().enumerate() {
         row["ordinal"] = json!(i)
@@ -663,7 +888,8 @@ fn replay_and_cumulative_usage_do_not_leak_into_a_fork() {
     write(&a, "fork", &rows);
     let t = read(&a, &tree(&a)[0]);
     assert_eq!(prompts(&t), ["New question"]);
-    assert_eq!(t.head.usage.total(), 30);
+    assert_eq!((t.head.usage.input, t.head.usage.output), (20, 10));
+    assert_eq!(shares(&t), [("branch", false, 0, 30)]);
 }
 
 #[test]
@@ -678,18 +904,20 @@ fn reverts_keep_old_spans_and_show_discarded_turns() {
             response(
                 json!({"type":"function_call","call_id":"test","name":"shell","arguments":{"command":["bash","-lc","cargo test"]}}),
             ),
+            tokens(100, 100),
             user("Old path"),
         ],
     );
     let end = fs::metadata(first).unwrap().len() - format!("{}\n", user("Old path")).len() as u64;
     let mut next = meta("draft");
     next["payload"]["history_base"] = json!({"thread_id":"draft","end_byte_offset":end});
-    write(&a, "draft_next", &[next, user("New path")]);
+    write(&a, "draft_next", &[next, user("New path"), tokens(110, 30)]);
     let rows = tree(&a);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].base, None);
     assert_eq!(a.footprint(&[&rows[0]]).unwrap().len(), 2);
     let t = read(&a, &rows[0]);
+    assert_eq!(t.head.usage.input, 130);
     assert_eq!(prompts(&t), ["Run tests", "Old path", "New path"]);
     assert!(t.items[2].superseded && !t.items[3].superseded);
     assert!(

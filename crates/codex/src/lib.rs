@@ -60,7 +60,7 @@ impl Adapter for Codex {
         HarnessInfo {
             id: "codex".into(),
             name: "Codex".into(),
-            revision: 2,
+            revision: 3,
         }
     }
 

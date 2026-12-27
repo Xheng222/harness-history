@@ -35,6 +35,7 @@ pub(crate) enum Event {
     },
     Start,
     Model(String),
+    Tier(Tier),
     Message(Body, Origin),
     Encrypted(crate::mail::Address),
     Call(ToolCall, Option<Box<Value>>),
@@ -51,9 +52,18 @@ pub(crate) enum Event {
         total: Usage,
         last: Option<Usage>,
         thread: bool,
+        model: Option<String>,
     },
     Error(String),
     End(Option<String>),
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Tier {
+    #[default]
+    Standard,
+    Fast,
+    Unknown,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -161,6 +171,7 @@ pub(crate) fn decode(span: Span, line: &[u8], id: &str, skip: u64, search: bool)
                 thread_id: Option<&'a str>,
                 thread_token_usage: Value,
                 usage: Option<Value>,
+                model: Option<Value>,
             }
             let v: Tokens = serde_json::from_str(raw).ok()?;
             if v.thread_id.is_some_and(|thread| thread != id) {
@@ -170,6 +181,10 @@ pub(crate) fn decode(span: Span, line: &[u8], id: &str, skip: u64, search: bool)
                 total: usage(&v.thread_token_usage)?,
                 last: v.usage.as_ref().and_then(usage),
                 thread: true,
+                model: match v.model {
+                    Some(Value::String(name)) if !name.is_empty() => Some(name),
+                    _ => None,
+                },
             }
         }
         "event_msg" | "response_item" => {
@@ -213,10 +228,7 @@ pub(crate) fn decode(span: Span, line: &[u8], id: &str, skip: u64, search: bool)
                             .map(str::to_owned),
                     )
                 }
-                "thread_settings_applied"
-                | "configuration_update"
-                | "additional_tools"
-                | "thread_goal_updated" => return None,
+                "configuration_update" | "additional_tools" | "thread_goal_updated" => return None,
                 _ => {
                     let v: Value = serde_json::from_str(raw).ok()?;
                     if record.kind == "response_item" {
@@ -479,10 +491,20 @@ fn event_msg(v: &Value, span: Span, search: bool) -> Option<Event> {
         "user_message" => prompt(v, span, Origin::Legacy),
         "agent_message" => reply(msg.into(), Origin::Legacy),
         "agent_reasoning" => thinking(string(v, "text").to_owned(), None, Origin::Legacy),
+        "thread_settings_applied" => {
+            let settings = v["thread_settings"].as_object()?;
+            Some(Event::Tier(match settings.get("service_tier") {
+                None | Some(Value::Null) => Tier::Standard,
+                Some(tier) if tier == "default" => Tier::Standard,
+                Some(tier) if tier == "priority" || tier == "fast" => Tier::Fast,
+                Some(_) => Tier::Unknown,
+            }))
+        }
         "token_count" => Some(Event::Usage {
             total: usage(&v["info"]["total_token_usage"])?,
             last: usage(&v["info"]["last_token_usage"]),
             thread: false,
+            model: None,
         }),
         "thread_rolled_back" => Some(Event::Rollback(v["num_turns"].as_u64()? as usize)),
         "turn_aborted" => Some(notice(NoticeKind::Interrupted, string(v, "reason"), false)),

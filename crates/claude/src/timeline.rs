@@ -3,6 +3,7 @@
 //! Lines are decoded in parallel into `Entry` values, which are then folded in
 //! file order.
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::hash::DefaultHasher;
 use std::hash::Hash;
@@ -69,9 +70,9 @@ enum Entry {
         version: Option<String>,
         client: Option<String>,
     },
-    Usage {
+    Request {
         message: u64,
-        usage: Usage,
+        request: Request,
     },
     Model(String),
     Say(Body),
@@ -267,7 +268,8 @@ impl Context<'_> {
             }))];
         }
         let mut entries = Vec::new();
-        if let Some(model) = message.model.filter(|model| !model.starts_with('<')) {
+        let model = message.model.filter(|model| !model.starts_with('<'));
+        if let Some(model) = model {
             entries.push(Entry::Model(model.to_owned()));
         }
         if let (Some(id), Some(tokens)) = (message.id, &message.usage) {
@@ -281,9 +283,17 @@ impl Context<'_> {
                     .and_then(|details| details.thinking_tokens)
                     .unwrap_or_default(),
             };
-            entries.push(Entry::Usage {
+            let writes = tokens.cache_creation.as_ref();
+            entries.push(Entry::Request {
                 message: hash(id),
-                usage,
+                request: Request {
+                    model: model.unwrap_or_default().to_owned(),
+                    fast: tokens.speed.as_deref() == Some("fast"),
+                    usage,
+                    hour_write: writes
+                        .and_then(|writes| writes.ephemeral_1h_input_tokens)
+                        .unwrap_or_default(),
+                },
             });
         }
         for part in parts(message.content) {
@@ -410,8 +420,8 @@ struct Timeline {
     items: Vec<Item>,
     /// Item index by tool call id.
     calls: HashMap<String, usize>,
-    /// The parts of one message are separate lines that all repeat its usage.
-    usage: HashMap<u64, Usage>,
+    /// By message. Its parts are separate lines that all repeat the usage.
+    requests: BTreeMap<u64, Request>,
     branches: Branches,
     /// Consecutive connection retries shown as one notice.
     retries: Option<(usize, String, u32)>,
@@ -452,8 +462,8 @@ impl Timeline {
                 self.head.branch = branch.or(self.head.branch.take());
                 self.head.version = version.or(self.head.version.take());
             }
-            Entry::Usage { message, usage } => {
-                self.usage.insert(message, usage);
+            Entry::Request { message, request } => {
+                self.requests.insert(message, request);
             }
             Entry::Model(model) => {
                 if self.head.models.is_empty() {
@@ -580,9 +590,11 @@ impl Timeline {
         for index in self.branches.superseded() {
             self.items[index].superseded = true;
         }
-        for usage in self.usage.into_values() {
-            self.head.usage += usage;
+        let mut spending = Spending::default();
+        for request in self.requests.into_values() {
+            spending.add(request);
         }
+        self.head.usage = spending.total();
         let mut started = None;
         for item in &mut self.items {
             let Body::Tool(call) = &mut item.body else {
@@ -601,6 +613,7 @@ impl Timeline {
         self.head.started_at = self.items.iter().find_map(|item| item.at);
         Transcript {
             head: self.head,
+            spending,
             items: self.items,
         }
     }

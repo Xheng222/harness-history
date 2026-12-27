@@ -98,7 +98,7 @@ selects the format of `payload`. Timestamps use RFC 3339. `ordinal` is the posit
 Early files omit `ordinal` or store response items directly. Metadata for another id is skipped.
 Later segments can update `cli_version`. Models appear in order of first use. Both change events
 take `to_model` or `model`. The reader skips `world_state`, `inter_agent_communication_metadata`,
-`thread_settings_applied`, `thread_goal_updated`, `configuration_update` and `additional_tools`.
+`thread_goal_updated`, `configuration_update` and `additional_tools`.
 
 ### Input and answers
 
@@ -230,8 +230,11 @@ An older `event_msg` payload comes first, then projected items with older names 
 { "type": "compacted", "payload": { "message": "<summary>",
   "replacement_history": [{ "type": "message", "role": "user", "content": "<summary>" }] } }
 { "type": "event_msg", "payload": { "type": "context_compacted" } }
+{ "type": "event_msg", "payload": { "type": "thread_settings_applied",
+  "thread_settings": { "service_tier": "priority" } } }
 { "type": "token_usage_record", "payload": {
   "thread_id": "<thread>",  // ignore counters for a different thread
+  "model": "<model>",       // optional, for this request only
   "thread_token_usage": { "input_tokens": 100, "cached_input_tokens": 30,  // input required
     "cache_write_input_tokens": 10, "output_tokens": 20, "reasoning_output_tokens": 5 },
   "usage": { "input_tokens": 10, "output_tokens": 4 }  // same fields, last request only
@@ -242,9 +245,19 @@ An older `event_msg` payload comes first, then projected items with older names 
 ```
 
 If `message` is blank, only a final user message in `replacement_history` gives a readable summary.
-Each segment contributes its last `thread_token_usage` or, failing that, `total_token_usage`.
-For forks and linked segments, subtract inherited usage (first total minus first request) if known.
-Cache reads and writes come out of input. Output includes reasoning.
+
+- Each segment uses `thread_token_usage` when present, otherwise `total_token_usage`. Keep earlier
+  `token_count` events if the thread counter starts at their last total. For forks and linked
+  segments, subtract inherited usage (first total minus first request) once, when known.
+- Count increases in the running total. Repeated totals add nothing. A drop starts a new count
+  from zero and keeps the usage before the drop. Cache reads and writes come out of input.
+  Output includes reasoning.
+- `usage` and `last_token_usage` give the last request. If the increase is larger, the excess
+  has unknown model and prompt lengths. Without a last request, the increase counts as one request.
+- The model falls back to the current `turn_context` or model change, then the empty string.
+  Each `thread_settings_applied` snapshot sets the tier for subsequent requests. `priority` and
+  `fast` select fast mode. A missing, null or `default` tier selects normal speed. Other tiers
+  leave the model empty for pricing.
 
 ## Segments, reverts and forks
 
@@ -331,6 +344,7 @@ bytes. It opens the file only for refills and restarts for reads before the cach
 | --- | --- |
 | Rollouts of one thread | `Source`, with `parent` and `agent` for a sub agent |
 | Metadata and counters | `Head` and `Usage` |
+| Requests by model, service tier and prompt length | `Spending` |
 | User input or a task from an agent | `Body::Prompt` with `Author::User` or `Author::Agent` |
 | Assistant message, readable summary | `Body::Reply`, `Body::Thinking` |
 | Call with its completion and result | `Body::Tool` with `ToolCall::child` for an agent target |

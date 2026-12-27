@@ -7,6 +7,7 @@ pub mod disk;
 pub mod jsonl;
 pub mod model;
 pub mod process;
+pub mod spending;
 pub mod text;
 
 pub use adapter::Adapter;
@@ -18,3 +19,6 @@ pub use anyhow::Context;
 pub use anyhow::Error;
 pub use anyhow::Result;
 pub use model::*;
+pub use spending::Request;
+pub use spending::Share;
+pub use spending::Spending;

@@ -123,8 +123,10 @@ One JSON object per line, appended while the session runs. The last line can be 
       "input_tokens": 0,
       "cache_read_input_tokens": 0,
       "cache_creation_input_tokens": 0,
+      "cache_creation": { "ephemeral_1h_input_tokens": 0 },   // part of the count above
       "output_tokens": 0,
-      "output_tokens_details": { "thinking_tokens": 0 }
+      "output_tokens_details": { "thinking_tokens": 0 },
+      "speed": "standard"             // or "fast", which has other prices
     }
   },
   "thinkingDurationMs": 0,
@@ -135,6 +137,8 @@ One JSON object per line, appended while the session runs. The last line can be 
 - The parts of one message are separate records with the same `message.id`, and each repeats the
   usage. The last one counts.
 - The three input counts do not overlap.
+- Requests for titles, web searches and the like are not in the file, so the tokens are a little less
+  than what was used.
 
 ### Results of calls
 
@@ -210,4 +214,5 @@ that is not in the file says nothing about its children.
 | `api_error`, `isApiErrorMessage` | `NoticeKind::Error` |
 | `model` differs from the one before | `NoticeKind::Setting` |
 | Branch that was left | `Item::superseded` |
+| `usage` of every message, with `model` and `speed` | `Spending` |
 | Main thread and its files in the table above | `footprint` |

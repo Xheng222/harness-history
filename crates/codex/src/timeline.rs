@@ -9,6 +9,7 @@ use hh_core::Millis;
 use hh_core::Notice;
 use hh_core::NoticeKind;
 use hh_core::Prompt;
+use hh_core::Request;
 use hh_core::Result;
 use hh_core::Source;
 use hh_core::Span;
@@ -23,6 +24,7 @@ use crate::output::Output;
 use crate::records::Event;
 use crate::records::Origin;
 use crate::records::Record;
+use crate::records::Tier;
 use crate::records::{self};
 use crate::rollout::Thread;
 use crate::tools;
@@ -75,7 +77,11 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
                     total,
                     last,
                     thread,
-                } => counters.record(total, last, thread),
+                    model,
+                } => {
+                    let model = model.as_deref().or(timeline.current_model.as_deref());
+                    counters.record(total, last, thread, model, timeline.tier);
+                }
                 Event::Encrypted(address) => {
                     deliveries
                         .entry(address)
@@ -90,8 +96,11 @@ pub(crate) fn load(source: &Source, thread: &Thread, options: LoadOptions) -> Re
                 other => timeline.consume(other),
             }
         }
-        timeline.transcript.head.usage += counters.finish();
+        for request in counters.requests {
+            timeline.transcript.spending.add(request);
+        }
     }
+    timeline.transcript.head.usage = timeline.transcript.spending.total();
     for (address, indices) in deliveries {
         let messages = thread
             .mailbox
@@ -152,9 +161,10 @@ fn repeats_search(response: &Event, completion: &Event) -> bool {
 #[derive(Default)]
 struct Counters {
     inherited: bool,
+    thread: bool,
     total: Option<Usage>,
     baseline: Usage,
-    old: Option<Usage>,
+    requests: Vec<Request>,
 }
 
 fn subtract(value: Usage, base: Usage) -> Usage {
@@ -168,28 +178,57 @@ fn subtract(value: Usage, base: Usage) -> Usage {
 }
 
 impl Counters {
-    fn record(&mut self, total: Usage, last: Option<Usage>, thread: bool) {
-        if thread {
-            if self.inherited
-                && self.total.is_none()
-                && let Some(last) = last
-            {
-                self.baseline = subtract(total, last);
-            }
-            self.total = Some(total);
-        } else if self.total.is_none() {
-            if self.inherited
-                && self.old.is_none()
-                && let Some(last) = last
-            {
-                self.baseline = subtract(total, last);
-            }
-            self.old = Some(total);
+    fn record(
+        &mut self,
+        total: Usage,
+        last: Option<Usage>,
+        thread: bool,
+        model: Option<&str>,
+        tier: Tier,
+    ) {
+        if self.thread && !thread {
+            return;
         }
-    }
-
-    fn finish(self) -> Usage {
-        subtract(self.total.or(self.old).unwrap_or_default(), self.baseline)
+        if thread && !self.thread {
+            self.thread = true;
+            // Keep an older prefix only if the thread counter continues it.
+            if self.inherited || self.total != last.map(|last| subtract(total, last)) {
+                self.requests.clear();
+                self.total = None;
+            }
+        }
+        if self.inherited
+            && self.total.is_none()
+            && let Some(last) = last
+        {
+            self.baseline = subtract(total, last);
+        }
+        let previous = self.total.replace(total).unwrap_or(self.baseline);
+        let mut usage = if total.total() < previous.total() {
+            total
+        } else {
+            subtract(total, previous)
+        };
+        if let Some(last) = last {
+            // A gap in the records must not lengthen the known prompt.
+            let missing = subtract(usage, last);
+            if missing != Usage::default() {
+                self.requests.push(Request {
+                    usage: missing,
+                    ..Request::default()
+                });
+                usage = subtract(usage, missing);
+            }
+        }
+        if usage != Usage::default() {
+            let model = model.filter(|_| tier != Tier::Unknown);
+            self.requests.push(Request {
+                model: model.unwrap_or_default().to_owned(),
+                fast: tier == Tier::Fast,
+                usage,
+                hour_write: 0,
+            });
+        }
     }
 }
 
@@ -201,6 +240,7 @@ struct Timeline {
     superseded: bool,
     agent: bool,
     current_model: Option<String>,
+    tier: Tier,
     turn: Option<usize>,
     turns: Vec<usize>,
     turn_errors: HashSet<String>,
@@ -271,6 +311,7 @@ impl Timeline {
                 }
                 self.current_model = Some(model);
             }
+            Event::Tier(tier) => self.tier = tier,
             Event::Message(body, origin) => self.message(body, origin),
             Event::Call(mut call, _) => {
                 if matches!(

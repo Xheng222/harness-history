@@ -186,7 +186,6 @@ fn tail(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use hh_core::Body;
-    use hh_core::Head;
     use hh_core::Item;
     use hh_core::Prompt;
     use hh_core::Transcript;
@@ -206,7 +205,6 @@ mod tests {
             ..Prompt::default()
         };
         let transcript = Transcript {
-            head: Head::default(),
             items: vec![
                 item(Body::Thinking {
                     text: "main is behind".into(),
@@ -217,6 +215,7 @@ mod tests {
                     text: "同步完成。main main".into(),
                 }),
             ],
+            ..Transcript::default()
         };
         let folder = tempfile::tempdir().unwrap();
         let index = Index::open(folder.path());

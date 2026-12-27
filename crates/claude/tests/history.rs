@@ -421,3 +421,67 @@ fn saved_output_is_read_from_the_home_of_the_adapter() {
         }
     }
 }
+
+#[test]
+fn splits_tokens_by_what_they_cost() {
+    let home = Home::new();
+    let answer = |id: &str, model: &str, speed: &str, output: u64| {
+        json!({"type": "assistant", "message": {
+            "id": id, "model": model, "content": [{"type": "text", "text": id}],
+            "usage": {
+                "input_tokens": 10, "cache_read_input_tokens": 100, "output_tokens": output,
+                "cache_creation_input_tokens": 30, "speed": speed,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 20, "ephemeral_1h_input_tokens": 10
+                }
+            }
+        }})
+    };
+    let failed = json!({"type": "assistant", "message": {
+        "id": "none", "model": "<synthetic>", "content": [],
+        "usage": {"input_tokens": 0, "output_tokens": 0}
+    }});
+    home.thread(
+        "a",
+        &chain([
+            user("Compare the two maps"),
+            answer("one", "large", "standard", 1),
+            answer("one", "large", "standard", 5),
+            answer("two", "large", "standard", 7),
+            answer("three", "large", "fast", 2),
+            answer("four", "small", "standard", 3),
+            failed,
+        ]),
+    );
+    let transcript = home.load("a");
+    let mut shares: Vec<_> = transcript
+        .spending
+        .shares()
+        .iter()
+        .map(|share| {
+            let Request {
+                model,
+                fast,
+                usage,
+                hour_write,
+            } = &share.sum;
+            (
+                &**model,
+                *fast,
+                usage.output,
+                usage.cache_write,
+                *hour_write,
+            )
+        })
+        .collect();
+    shares.sort();
+    assert_eq!(
+        shares,
+        [
+            ("large", false, 12, 60, 20),
+            ("large", true, 2, 30, 10),
+            ("small", false, 3, 30, 10),
+        ]
+    );
+    assert_eq!(transcript.spending.total(), transcript.head.usage);
+}

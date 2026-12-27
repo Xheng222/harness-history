@@ -43,7 +43,7 @@ impl Adapter for Claude {
         HarnessInfo {
             id: "claude".into(),
             name: "Claude Code".into(),
-            revision: 2,
+            revision: 3,
         }
     }
 

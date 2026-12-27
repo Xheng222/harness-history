@@ -89,8 +89,16 @@ pub struct TokenCounts {
     pub input_tokens: Option<u64>,
     pub cache_read_input_tokens: Option<u64>,
     pub cache_creation_input_tokens: Option<u64>,
+    pub cache_creation: Option<CacheWrites>,
     pub output_tokens: Option<u64>,
     pub output_tokens_details: Option<OutputDetails>,
+    pub speed: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct CacheWrites {
+    pub ephemeral_1h_input_tokens: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]

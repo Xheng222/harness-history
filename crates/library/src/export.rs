@@ -66,7 +66,6 @@ fn timestamp(at: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use hh_core::Head;
     use hh_core::Item;
     use hh_core::Prompt;
     use hh_core::ToolCall;
@@ -87,7 +86,6 @@ mod tests {
             ..ToolCall::default()
         };
         let transcript = Transcript {
-            head: Head::default(),
             items: vec![
                 item(Body::Prompt(Prompt {
                     text: "Hi".into(),
@@ -101,6 +99,7 @@ mod tests {
                     text: "Done.".into(),
                 }),
             ],
+            ..Transcript::default()
         };
         let text = markdown("T", "Claude Code", &transcript);
         let expected =
