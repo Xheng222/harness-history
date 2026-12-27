@@ -54,6 +54,12 @@ export const Icon = {
       <path d="M10.250 10.250l3.250 3.250" />
     </>,
   ),
+  view: icon(
+    <>
+      <path d="M1.750 8S4 3.750 8 3.750 14.250 8 14.250 8 12 12.250 8 12.250 1.750 8 1.750 8z" />
+      <circle cx="8" cy="8" r="1.900" />
+    </>,
+  ),
   close: icon(<path d="M4 4l8 8M12 4l-8 8" />),
   check: icon(<path d="M3.500 8.500l3 3 6-7" />),
   chevron: icon(<path d="M6 4l4 4-4 4" />),

@@ -56,7 +56,7 @@ that is restored counts as used on that day, so that it is not deleted right awa
 | `Alt ↑` `Alt ↓` | Previous or next prompt |
 | `Alt ←` | Back from a sub agent |
 | `Delete` | Move to the trash |
-| `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions |
+| `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions. While some are selected, a click is enough |
 | `Ctrl B`, `Ctrl I` | Sidebar, details |
 
 The edges between the panels can be dragged. A double click sets the usual width again.

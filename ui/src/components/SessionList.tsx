@@ -214,6 +214,7 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
   const language = useStore((state) => state.language);
   const isOpen = useStore((state) => state.opened === session.key);
   const isSelected = useStore((state) => state.selected.has(session.key));
+  const isPicking = useStore((state) => state.selected.size > 0);
   const isBusy = useStore((state) => state.busy.has(session.key));
   const inProject = useStore((state) => state.project !== null);
   const bySize = useStore((state) => state.sort === "size");
@@ -221,10 +222,9 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
   const keepDays = useStore((state) => (session.shelf === "trash" ? state.keepDays : null));
 
   const click = (event: React.MouseEvent) => {
-    if (event.shiftKey) actions.toggle(session.key, true);
-    else if (event.ctrlKey || event.metaKey) actions.toggle(session.key);
-    else {
-      actions.clearSelection();
+    if (isPicking || event.shiftKey || event.ctrlKey || event.metaKey) {
+      actions.toggle(session.key, event.shiftKey);
+    } else {
       void actions.open(session.key);
     }
   };
@@ -279,7 +279,15 @@ const SessionRow = memo(function SessionRow({ session, found }: { session: Sessi
         </span>
       </button>
       <span className="session-actions">
-        <ShelfButtons keys={[session.key]} shelf={session.shelf} />
+        {isPicking ? (
+          <IconButton
+            icon={Icon.view}
+            label={text.doView}
+            onClick={() => void actions.open(session.key)}
+          />
+        ) : (
+          <ShelfButtons keys={[session.key]} shelf={session.shelf} />
+        )}
       </span>
       {found && found.matches.length > 0 && (
         <div className="found">
