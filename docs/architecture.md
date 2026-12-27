@@ -78,12 +78,13 @@ every detail and image needs the spans of its thread.
 
 ## Searching
 
-The index holds one file per thread with all its text and a table that maps positions to items. A
-search reads these files in parallel and scans them for each word; all words have to occur in one
-item. There is no inverted index: scanning is fast enough for hundreds of megabytes of history and
-finds parts of words in any language.
+The index holds one compressed file per thread with all its text and a table that maps positions to
+items. A search unpacks these files in parallel in memory and scans them for each word; all words have
+to occur in one item. There is no inverted index: scanning is fast enough for hundreds of megabytes of
+text and finds parts of words in any language.
 
-Tool input and output are included up to 64 KB each.
+Tool input and output are included up to 64 KB each, everything else as a whole. Images are left out.
+The size of the index has no fixed limit: it grows with the text of the sessions on both shelves.
 
 ## Costs
 

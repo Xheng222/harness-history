@@ -18,13 +18,17 @@ use serde::Deserialize;
 use serde::Serialize;
 use ts_rs::TS;
 use xxhash_rust::xxh3::xxh3_64;
+use zstd::bulk::Decompressor;
+use zstd::zstd_safe::get_frame_content_size;
 
 use crate::files::read_json;
 use crate::files::write_atomic;
 use crate::files::write_json;
 
 /// Raised when the layout of the cache changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+/// Zstandard level of the texts. Higher ones save little and take much longer.
+const LEVEL: i32 = 3;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Stored {
@@ -107,7 +111,7 @@ impl Index {
         summary: Summary,
         transcript: &Transcript,
     ) -> Result<()> {
-        write_atomic(&text_path(&self.texts, key), &encode(transcript))?;
+        write_atomic(&text_path(&self.texts, key), &encode(transcript)?)?;
         let mut stored = self.stored.lock().unwrap();
         stored.is_new = true;
         let entry = Entry { revision, summary };
@@ -137,7 +141,7 @@ impl Index {
 
     pub fn text(&self, key: &str) -> Option<Text> {
         let text = fs::read(text_path(&self.texts, key)).ok();
-        let text = text.and_then(Text::decode);
+        let text = text.and_then(|packed| Text::decode(&packed));
         if text.is_none() {
             // The next refresh reads the thread again.
             self.stored.lock().unwrap().threads.remove(key);
@@ -153,9 +157,9 @@ fn text_path(texts: &Path, key: &str) -> PathBuf {
 /// Searchable text of a thread: all pieces in one buffer, with a table that
 /// maps positions back to items.
 ///
-/// Layout, all numbers `u32` in little endian: the count of the pieces, then
-/// `item`, `field` and `end` of each piece, then the text in UTF-8. `end`
-/// counts from the start of the text.
+/// Layout, compressed as a whole, all numbers `u32` in little endian: the count
+/// of the pieces, then `item`, `field` and `end` of each piece, then the text
+/// in UTF-8. `end` counts from the start of the text.
 pub struct Text {
     bytes: Vec<u8>,
     pieces: Vec<Piece>,
@@ -171,7 +175,7 @@ pub struct Piece {
 
 const PIECE: usize = 12;
 
-fn encode(transcript: &Transcript) -> Vec<u8> {
+fn encode(transcript: &Transcript) -> Result<Vec<u8>> {
     let mut table = Vec::new();
     let mut text = String::new();
     let mut count = 0u32;
@@ -208,11 +212,22 @@ fn encode(transcript: &Transcript) -> Vec<u8> {
     out.extend_from_slice(&count.to_le_bytes());
     out.append(&mut table);
     out.extend_from_slice(text.as_bytes());
-    out
+    Ok(zstd::bulk::compress(&out, LEVEL)?)
+}
+
+fn unpack(packed: &[u8]) -> Option<Vec<u8>> {
+    let size = get_frame_content_size(packed).ok()??;
+    let mut bytes = Vec::new();
+    // The size in a damaged file can be anything.
+    bytes.try_reserve_exact(size.try_into().ok()?).ok()?;
+    let mut decompressor = Decompressor::new().ok()?;
+    decompressor.decompress_to_buffer(packed, &mut bytes).ok()?;
+    Some(bytes)
 }
 
 impl Text {
-    fn decode(bytes: Vec<u8>) -> Option<Self> {
+    fn decode(packed: &[u8]) -> Option<Self> {
+        let bytes = unpack(packed)?;
         let count = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
         let start = count.checked_mul(PIECE)?.checked_add(4)?;
         let table = bytes.get(4..start)?;
@@ -297,7 +312,7 @@ mod tests {
             ],
             ..Transcript::default()
         };
-        let text = Text::decode(encode(&transcript)).unwrap();
+        let text = Text::decode(&encode(&transcript).unwrap()).unwrap();
         let at = memchr_find(text.bytes(), b"done");
         let piece = text.piece_at(at);
         assert_eq!(
@@ -306,10 +321,33 @@ mod tests {
         );
         assert_eq!(text.slice(piece), (at, "done"));
         assert_eq!(text.slice(0), (0, "同步上游"));
+    }
 
-        let mut cut = encode(&transcript);
-        cut.truncate(cut.len() - 3);
-        assert!(Text::decode(cut).is_none());
+    #[test]
+    fn reads_a_thread_again_when_its_text_is_damaged() {
+        let folder = tempfile::tempdir().unwrap();
+        let index = Index::open(folder.path());
+        let transcript = Transcript::default();
+        let file = text_path(&index.texts, "a");
+        let put = || {
+            let summary = Summary::of(&transcript);
+            index.put("a", 1, summary, &transcript).unwrap();
+            assert!(index.text("a").is_some());
+            fs::read(&file).unwrap()
+        };
+        let whole = put();
+        // A frame that claims to hold more than fits into memory.
+        let mut huge = vec![0x28, 0xb5, 0x2f, 0xfd, 0xe0];
+        huge.extend([0xff; 7]);
+        huge.extend([0x0f, 1, 0, 0]);
+        // A whole frame, but the table in it lacks its only piece.
+        let short = zstd::bulk::compress(&[1, 0, 0, 0], LEVEL).unwrap();
+        for damaged in [&whole[..whole.len() - 3], b"plain", b"", &huge, &short] {
+            put();
+            fs::write(&file, damaged).unwrap();
+            assert!(index.text("a").is_none());
+            assert!(index.get("a", 1).is_none());
+        }
     }
 
     fn memchr_find(bytes: &[u8], needle: &[u8]) -> usize {
