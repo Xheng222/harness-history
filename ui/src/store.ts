@@ -15,7 +15,8 @@ export type Panel = "sidebar" | "list" | "inspector";
 
 export interface Toast {
   id: number;
-  text: string;
+  text?: string;
+  sessionTitle?: string;
   detail?: string;
   tone: "plain" | "error";
   action?: { label: string; run: () => void };

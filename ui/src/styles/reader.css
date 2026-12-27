@@ -1068,7 +1068,7 @@ button.divider:hover {
   border-radius: 2.5px;
 }
 
-.agents button,
+.threads button,
 .files button {
   display: flex;
   gap: 9px;
@@ -1079,45 +1079,64 @@ button.divider:hover {
   transition: background var(--fast);
 }
 
-.agents button:hover,
+.threads button:hover,
 .files button:hover {
   background: var(--hover);
 }
 
-.agents button[aria-current] {
+.threads button[aria-current] {
   background: var(--press);
 }
 
-.agents .agents {
+.threads .threads {
   margin-left: 15px;
 }
 
-.agents button svg {
+.threads button svg {
   width: 14px;
   height: 14px;
   margin-top: 3px;
   color: var(--text-3);
 }
 
-.agents button > span {
+.threads button > span {
   min-width: 0;
 }
 
-.agents b,
-.agents small {
+.threads b,
+.threads small {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.agents b {
+.threads b {
   font-weight: 400;
 }
 
-.agents small {
+.threads small {
   color: var(--text-3);
   font-size: 12px;
+}
+
+#relations {
+  scroll-margin-top: 16px;
+}
+
+.threads .origin {
+  rotate: 180deg;
+}
+
+.relation-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.relation-title small {
+  flex: none;
+  font-size: 11px;
 }
 
 .files button {

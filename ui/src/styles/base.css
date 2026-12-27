@@ -751,6 +751,20 @@ del {
     translate var(--medium);
 }
 
+.toast > span {
+  min-width: 0;
+}
+
+.toast b {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-bottom: 3px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .toast small {
   display: block;
   opacity: 0.65;

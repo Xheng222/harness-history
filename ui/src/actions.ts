@@ -106,6 +106,41 @@ export function close() {
   setState({ opened: null, view: null, finding: null });
 }
 
+/** Keep the destination visible in the list, even across projects and shelves. */
+export async function openRelated(key: string) {
+  const session = findSession(key);
+  if (!session) return;
+  const state = getState();
+  if (!visibleKeys(state).includes(key)) {
+    searching += 1;
+    setState({
+      place: session.shelf,
+      harness: state.harness === session.harness ? state.harness : null,
+      project: state.project === session.project ? state.project : null,
+      selected: state.place === session.shelf ? state.selected : new Set(),
+      query: "",
+      found: null,
+    });
+  }
+  await open(key);
+}
+
+async function showRelations(key: string) {
+  if (getState().view?.key !== key) await openRelated(key);
+  if (getState().view?.key !== key) return;
+  setState({ details: true });
+  requestAnimationFrame(() => {
+    if (getState().view?.key !== key) return;
+    document.querySelector("#relations")?.scrollIntoView({ block: "start" });
+    for (const row of document.querySelectorAll(".inspector [data-dependent]")) {
+      row.animate(
+        [{ backgroundColor: "var(--flash)", offset: 0.4 }, { backgroundColor: "transparent" }],
+        { duration: 2000, easing: "ease-out" },
+      );
+    }
+  });
+}
+
 /** Open the session before or after the current one. */
 export function step(offset: number) {
   const keys = visibleKeys(getState());
@@ -233,11 +268,7 @@ async function runNow(keys: string[], work: Work, done: (keys: string[]) => void
     // What failed stays selected.
     setState({ selected: new Set([...selected].filter((key) => !worked.includes(key))) });
     if (worked.length > 0) done(worked);
-    if (failed.length > 0) {
-      const reasons = failed.map(({ refusal, error }) => (refusal ? text().refusal[refusal] : error));
-      const detail = [...new Set(reasons)].slice(0, 3).join("\n");
-      toast({ tone: "error", text: text().failed(failed.length), detail });
-    }
+    if (failed.length > 0) reportFailures(failed);
   } catch (error) {
     toast({ tone: "error", text: String(error) });
   } finally {
@@ -246,6 +277,28 @@ async function runNow(keys: string[], work: Work, done: (keys: string[]) => void
     for (const key of keys) busy.delete(key);
     setState({ job: null, busy });
   }
+}
+
+function reportFailures(failed: Outcome[]) {
+  const t = text();
+  const blocked = failed.find(({ refusal }) => refusal === "needed");
+  const session = blocked && findSession(blocked.key);
+  const blockers = session?.relations.filter((link) => link.blocks) ?? [];
+  const first = blockers[0] && findSession(blockers[0].key);
+  const reasons = new Set<string>();
+  if (first) reasons.add(t.neededBy(blockers.length));
+  for (const { refusal, error } of failed) {
+    if (first && refusal === "needed") continue;
+    if (refusal) reasons.add(t.refusal[refusal]);
+    else if (error) reasons.add(error);
+  }
+  toast({
+    tone: "error",
+    text: first && failed.length === 1 ? undefined : t.failed(failed.length),
+    sessionTitle: first?.title || first?.id,
+    detail: [...reasons].slice(0, 3).join("\n"),
+    action: session && first && { label: t.viewRelations, run: () => void showRelations(session.key) },
+  });
 }
 
 /** What the last toast about deleted sessions can undo. */

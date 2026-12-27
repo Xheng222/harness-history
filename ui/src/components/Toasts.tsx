@@ -38,6 +38,7 @@ function ToastCard({ toast, leaving }: { toast: Toast; leaving?: boolean }) {
     <div className="toast" data-tone={toast.tone} data-leaving={leaving || undefined}>
       <span>
         {toast.text}
+        {toast.sessionTitle && <b data-tip={toast.sessionTitle}>{toast.sessionTitle}</b>}
         {toast.detail && <small>{toast.detail}</small>}
       </span>
       {toast.action && (

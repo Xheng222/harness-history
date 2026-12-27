@@ -1,4 +1,5 @@
 import type { NoticeKind } from "./bindings/NoticeKind";
+import type { RelationKind } from "./bindings/RelationKind";
 import type { ToolKind } from "./bindings/ToolKind";
 import { useStore } from "./store";
 
@@ -93,6 +94,18 @@ const zh = {
   outline: "提问",
   details: "详情",
   overview: "概览",
+  relations: "会话关系",
+  viewRelations: "查看关系",
+  relation: {
+    forked_from: "分叉来源",
+    fork: "从此分叉",
+    base: "本会话依赖它",
+    dependent: "依赖本会话",
+  } satisfies Record<RelationKind, string>,
+  neededBy: (n: number) =>
+    n === 1
+      ? "这个会话仍需要这些文件。请一并选中，或先删除它。"
+      : `这个会话和另外 ${n - 1} 个会话仍需要这些文件。请一并选中，或先删除它们。`,
   changedFiles: "改动的文件",
   openThread: "打开会话",
   steps: (n: number) => `${n} 步`,
@@ -101,7 +114,7 @@ const zh = {
   errors: (n: number) => `${n} 个错误`,
   refusal: {
     in_use: "会话正在使用中，退出后再试。",
-    needed: "有从它分叉出去的会话还依赖它的文件。连同那些会话一起选中，或先处理它们。",
+    needed: "其他会话仍依赖它的文件。请一起选中，或先处理依赖它的会话。",
     taken: "目标位置已经有这个会话的另一份。",
     ambiguous: "有两个文件使用同一个会话 ID，无法确定该移动哪一个。",
     incomplete: "它延续自另一个会话，而那个会话不在这里。先导入或恢复那个会话。",
@@ -301,6 +314,18 @@ const en: Messages = {
   outline: "Prompts",
   details: "Details",
   overview: "Overview",
+  relations: "Related sessions",
+  viewRelations: "View relations",
+  relation: {
+    forked_from: "Forked from",
+    fork: "Fork",
+    base: "Depends on",
+    dependent: "Dependent",
+  },
+  neededBy: (n) =>
+    n === 1
+      ? "This session still needs the files. Select it too or delete it first."
+      : `This session and ${plural(n - 1, "other session")} still need the files. Select them too or delete them first.`,
   changedFiles: "Changed files",
   openThread: "Open session",
   steps: (n) => plural(n, "step"),
@@ -309,7 +334,7 @@ const en: Messages = {
   errors: (n) => plural(n, "error"),
   refusal: {
     in_use: "The session is in use. Try again after closing it.",
-    needed: "A session forked from it still needs its files. Select both, or start with the fork.",
+    needed: "Other sessions still need its files. Select them together or handle those sessions first.",
     taken: "Another copy of the session is there already.",
     ambiguous: "Two files use the same session ID, so it is unclear which one to move.",
     incomplete: "It continues another session that is not here. Import or restore that one first.",

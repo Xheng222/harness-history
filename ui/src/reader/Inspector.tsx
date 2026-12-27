@@ -1,6 +1,9 @@
+import { useMemo } from "react";
+
 import * as actions from "../actions";
 import { api } from "../api";
 import type { AgentView } from "../bindings/AgentView";
+import type { Relation } from "../bindings/Relation";
 import type { ThreadView } from "../bindings/ThreadView";
 import type { Usage } from "../bindings/Usage";
 import { Tail } from "../components/Tail";
@@ -12,6 +15,7 @@ import {
   fullTime,
   modelName,
   money,
+  shortTime,
   size,
 } from "../format";
 import { useText } from "../i18n";
@@ -23,7 +27,6 @@ interface Props {
   onJump: (item: number) => void;
 }
 
-/** Facts about the session, its sub agents and the files it changed. */
 export function Inspector({ view, onJump }: Props) {
   const text = useText();
   const language = useStore((state) => state.language);
@@ -79,6 +82,8 @@ export function Inspector({ view, onJump }: Props) {
         )}
       </div>
 
+      {session.relations.length > 0 && <Relations links={session.relations} />}
+
       <h3>
         {text.tokens}
         <small>{count(total(isAgent ? head.usage : session.usage))}</small>
@@ -127,6 +132,60 @@ export function Inspector({ view, onJump }: Props) {
   );
 }
 
+function Relations({ links }: { links: Relation[] }) {
+  const text = useText();
+  const language = useStore((state) => state.language);
+  const sessions = useStore((state) => state.sessions);
+  const byKey = useMemo(() => new Map(sessions.map((s) => [s.key, s])), [sessions]);
+  const titles = new Map<string, number>();
+  for (const { key } of links) {
+    const title = byKey.get(key)?.title;
+    if (title) titles.set(title, (titles.get(title) ?? 0) + 1);
+  }
+  return (
+    <>
+      <h3 id="relations">
+        {text.relations}
+        <small>{links.length}</small>
+      </h3>
+      <ul className="threads">
+        {links.map(({ key, kind, blocks }) => {
+          const related = byKey.get(key);
+          if (!related) return null;
+          const origin = kind === "forked_from" || kind === "base";
+          const title = related.title || related.id;
+          const at = related.started_at ?? related.updated_at;
+          const tip = [related.title, related.id, related.project, fullTime(at, language)];
+          const sameTitle = (titles.get(title) ?? 0) > 1;
+          return (
+            <li key={`${kind} ${key}`}>
+              <button
+                type="button"
+                data-dependent={blocks || undefined}
+                data-tip={tip.filter(Boolean).join(" · ")}
+                onClick={() => void actions.openRelated(key)}
+              >
+                <Icon.fork className={origin ? "origin" : undefined} />
+                <span>
+                  <span className="relation-title">
+                    <b>{title}</b>
+                    {sameTitle && <small>{related.id.slice(-8)}</small>}
+                  </span>
+                  <small>
+                    {text.relation[kind]}
+                    {related.shelf === "trash" && ` · ${text.trash}`}
+                    {` · ${shortTime(at, language)}`}
+                  </small>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 const total = (usage: Usage) =>
   usage.input + usage.cache_read + usage.cache_write + usage.output;
 
@@ -164,7 +223,7 @@ function Agents({ view, parent, depth }: { view: ThreadView; parent: string; dep
   const children = view.agents.filter((agent) => agent.parent === parent);
   if (children.length === 0 || depth > 6) return null;
   return (
-    <ul className="agents">
+    <ul className="threads">
       {children.map((agent) => (
         <li key={agent.thread}>
           <AgentRow view={view} agent={agent} />
