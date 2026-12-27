@@ -74,9 +74,9 @@ The edges between the panels can be dragged. A double click sets the usual width
 
 | Path on Windows | Content |
 | --- | --- |
-| `%APPDATA%\dev.harness-history.app\vault` | The trash, one `.tar.zst` per session |
-| `%APPDATA%\dev.harness-history.app\state.json` | Settings of the trash and of costs |
-| `%LOCALAPPDATA%\dev.harness-history.app\index` | Search index and model prices, rebuilt when missing |
+| `%APPDATA%\dev.harness-history\vault` | The trash, one `.tar.zst` per session |
+| `%APPDATA%\dev.harness-history\state.json` | Settings of the trash and of costs |
+| `%LOCALAPPDATA%\dev.harness-history\index` | Search index and model prices, rebuilt when missing |
 
 Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or
 `~/.codex`. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.
