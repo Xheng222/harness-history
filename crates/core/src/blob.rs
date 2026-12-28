@@ -1,5 +1,7 @@
 //! Images embedded in thread files as base64.
 
+use std::path::Path;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
@@ -35,6 +37,12 @@ pub fn pixel_size(base64: &str) -> Option<(u32, u32)> {
     Some((size.width as u32, size.height as u32))
 }
 
+/// Pixel size of an image file on disk, read from its header.
+pub fn file_pixel_size(path: &Path) -> Option<(u32, u32)> {
+    let size = imagesize::size(path).ok()?;
+    Some((size.width as u32, size.height as u32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,6 +53,20 @@ mod tests {
     fn reads_the_size_from_the_header() {
         assert_eq!(pixel_size(PIXEL), Some((1, 1)));
         assert_eq!(pixel_size("not an image"), None);
+    }
+
+    #[test]
+    fn reads_the_size_of_a_file_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("dot.png");
+        let blob = Blob::decode("image/png", PIXEL).unwrap();
+        std::fs::write(&png, &blob.bytes).unwrap();
+        assert_eq!(file_pixel_size(&png), Some((1, 1)));
+
+        let bad = dir.path().join("bad.txt");
+        std::fs::write(&bad, b"not an image").unwrap();
+        assert_eq!(file_pixel_size(&bad), None);
+        assert_eq!(file_pixel_size(&dir.path().join("missing.png")), None);
     }
 
     #[test]

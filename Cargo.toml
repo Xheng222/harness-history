@@ -9,6 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+hh-antigravity = { path = "crates/antigravity" }
 hh-core = { path = "crates/core" }
 hh-claude = { path = "crates/claude" }
 hh-codex = { path = "crates/codex" }
