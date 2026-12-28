@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::fs;
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::path::Path;
@@ -117,6 +118,8 @@ pub struct Record {
     /// The main thread comes first.
     pub threads: Vec<Thread>,
     pub pack: Option<Pack>,
+    /// Threads with this session id came from more than one home directory.
+    pub cross_home: bool,
 }
 
 /// How the last refresh went.
@@ -233,15 +236,27 @@ impl Catalog {
                 stats.parsed_bytes += read.thread.source.bytes;
             }
             let session = read.thread.source.session.clone();
+            let is_main = read.thread.source.parent.is_none();
             let record = groups
                 .entry((read.harness.clone(), session.clone()))
                 .or_insert_with(|| Record {
-                    adapter: read.adapter,
+                    adapter: read.adapter.clone(),
                     harness: read.harness,
                     session,
                     threads: Vec::new(),
                     pack: None,
+                    cross_home: false,
                 });
+            let has_main = record
+                .threads
+                .iter()
+                .any(|thread| thread.source.parent.is_none());
+            if !crate::same_home(record.adapter.home(), read.adapter.home()) {
+                record.cross_home = true;
+            }
+            if is_main && !has_main {
+                record.adapter = read.adapter;
+            }
             record.threads.push(read.thread);
         }
 
@@ -251,11 +266,7 @@ impl Catalog {
         stats.problems.extend_from_slice(&unreadable);
         for pack in packs {
             let harness = pack.manifest.harness.clone();
-            let adapter = library
-                .adapters
-                .iter()
-                .find(|adapter| adapter.info().id == harness);
-            let Some(adapter) = adapter else {
+            let Some(adapter) = library.adapter_for_pack(&harness, &pack.manifest.home) else {
                 let path = pack.path.display();
                 stats
                     .problems
@@ -274,6 +285,7 @@ impl Catalog {
                 session: pack.manifest.session.clone(),
                 threads,
                 pack: Some(pack),
+                cross_home: false,
             });
         }
 
@@ -379,6 +391,22 @@ impl Catalog {
                 && other.session == record.session
         });
         same.flat_map(|other| other.threads.iter().map(|thread| &thread.source))
+            .collect()
+    }
+
+    /// Threads of the same session that are already active in `record`'s home.
+    pub fn present_in_home(&self, record: &Record) -> Vec<&Source> {
+        let home = record.adapter.home();
+        let canonical = fs::canonicalize(home).ok();
+        let in_home = |path: &Path| {
+            path.starts_with(home)
+                || canonical
+                    .as_ref()
+                    .is_some_and(|base| fs::canonicalize(path).is_ok_and(|p| p.starts_with(base)))
+        };
+        self.present(record)
+            .into_iter()
+            .filter(|source| in_home(&source.path))
             .collect()
     }
 }
@@ -496,13 +524,14 @@ impl Record {
     }
 
     /// Whether two files claim to be the main thread, as after copying a
-    /// project folder.
+    /// project folder, or threads of one session span two homes.
     pub fn is_ambiguous(&self) -> bool {
         let mains = self.threads.iter();
-        mains
-            .filter(|thread| thread.source.parent.is_none())
-            .count()
-            > 1
+        self.cross_home
+            || mains
+                .filter(|thread| thread.source.parent.is_none())
+                .count()
+                > 1
     }
 
     fn owns(&self, thread: &str) -> bool {

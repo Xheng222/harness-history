@@ -28,7 +28,7 @@ use crate::transit;
 /// since its program may have to be started.
 pub struct Farewell {
     folder: PathBuf,
-    harnesses: HashMap<String, Result<Traces>>,
+    harnesses: HashMap<(String, PathBuf), (usize, Result<Traces>)>,
     /// Keys of the sessions that are deleted, and of those among them that the
     /// harness still has records of.
     gone: HashSet<String>,
@@ -53,16 +53,19 @@ impl Farewell {
         let pack = record.pack.as_ref();
         let pack = pack.context("move the session to the trash first")?;
         let mut is_clean = true;
-        // What the harness knows belongs to the copy that it has, if there is one.
-        if catalog.present(record).is_empty() {
-            let traces = self
+        // What the harness knows belongs to the copy that it has in this home,
+        // if there is one.
+        if catalog.present_in_home(record).is_empty() {
+            let next_slot = self.harnesses.len();
+            let home_key = (record.harness.clone(), record.adapter.home().to_owned());
+            let (slot, traces) = self
                 .harnesses
-                .entry(record.harness.clone())
-                .or_insert_with(|| record.adapter.traces());
+                .entry(home_key)
+                .or_insert_with(|| (next_slot, record.adapter.traces()));
             match traces {
                 Ok(Traces::None) => {}
                 Ok(Traces::Erasable(eraser)) => {
-                    let home = self.folder.join(&record.harness);
+                    let home = self.folder.join(format!("{}-{slot}", record.harness));
                     let is_shared = |thread: &str| catalog.shares(key, thread, &self.gone);
                     let adapter = record.adapter.at(&home);
                     is_clean = erase(pack, &*adapter, &mut **eraser, is_shared)?;

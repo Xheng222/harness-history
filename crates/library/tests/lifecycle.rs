@@ -1279,3 +1279,91 @@ fn a_pack_of_an_older_app_has_a_cost_too() {
     });
     assert_eq!(costs, [(210.0, true); 2]);
 }
+
+#[test]
+fn multiple_homes_of_one_harness_stay_separate() {
+    let folder = tempfile::tempdir().unwrap();
+    let home_a = folder.path().join("home-a");
+    let home_b = folder.path().join("home-b");
+    let proj_a = home_a.join("projects/F--work-a");
+    let proj_b = home_b.join("projects/F--work-b");
+    fs::create_dir_all(&proj_a).unwrap();
+    fs::create_dir_all(&proj_b).unwrap();
+    fs::write(proj_a.join("alpha.jsonl"), agent_thread()).unwrap();
+    fs::write(proj_b.join("beta.jsonl"), agent_thread()).unwrap();
+
+    let library = Library::open(
+        vec![
+            Arc::new(Claude::new(home_a.clone())),
+            Arc::new(Claude::new(home_b.clone())),
+        ],
+        &folder.path().join("data"),
+        &folder.path().join("cache"),
+    );
+    library.refresh().unwrap();
+
+    let snap = library.snapshot();
+    assert_eq!(snap.harnesses.len(), 1);
+    assert_eq!(snap.harnesses[0].id, "claude");
+    assert_eq!(snap.sessions.len(), 2);
+
+    // Discarding and restoring a session from the second home puts it back in
+    // the second home, not the first.
+    let beta = ["active:claude:beta".to_owned()];
+    assert_eq!(library.discard(&beta, |_| {}).unwrap()[0].error, None);
+    assert!(!proj_b.join("beta.jsonl").exists());
+    let trashed = ["trash:claude:beta".to_owned()];
+    assert_eq!(library.restore(&trashed, |_| {}).unwrap()[0].error, None);
+    assert!(proj_b.join("beta.jsonl").exists());
+    assert!(!proj_a.join("beta.jsonl").exists());
+
+    // Restoring to home-b while home-a already holds the same session id is
+    // refused cleanly as Taken.
+    assert_eq!(library.discard(&beta, |_| {}).unwrap()[0].error, None);
+    fs::write(proj_a.join("beta.jsonl"), agent_thread()).unwrap();
+    let outcome = library.restore(&trashed, |_| {}).unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::Taken));
+    assert!(!proj_b.join("beta.jsonl").exists());
+
+    // Two active copies across different homes are ambiguous and cannot leave.
+    fs::create_dir_all(&proj_b).unwrap();
+    fs::write(proj_b.join("beta.jsonl"), agent_thread()).unwrap();
+    let outcome = library.discard(&beta, |_| {}).unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::Ambiguous));
+
+    // Permanent deletion asks each home's adapter for traces separately.
+    fs::remove_file(proj_a.join("beta.jsonl")).unwrap();
+    fs::remove_file(proj_b.join("beta.jsonl")).unwrap();
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    struct Counting;
+    impl Eraser for Counting {
+        fn erase(&mut self, _: &Path, _: &[&str]) -> hh_core::Result<()> {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+    let hooked = |home: &Path| {
+        Arc::new(Hooked {
+            claude: Claude::new(home.to_owned()),
+            link: |_| {},
+            traces: || Traces::Erasable(Box::new(Counting)),
+            live: Box::new(|| false),
+        }) as Arc<dyn Adapter>
+    };
+    let library = Library::open(
+        vec![hooked(&home_a), hooked(&home_b)],
+        &folder.path().join("data"),
+        &folder.path().join("cache"),
+    );
+    library.refresh().unwrap();
+    let alpha = ["active:claude:alpha".to_owned()];
+    assert_eq!(library.discard(&alpha, |_| {}).unwrap()[0].error, None);
+    let outcomes = library
+        .delete(
+            &["trash:claude:alpha".into(), "trash:claude:beta".into()],
+            |_| {},
+        )
+        .unwrap();
+    assert!(outcomes.iter().all(|o| o.error.is_none()));
+    assert_eq!(ASKED.load(Ordering::Relaxed), 2);
+}

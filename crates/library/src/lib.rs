@@ -326,14 +326,41 @@ impl Library {
             estimates,
             ..
         } = *self.state.lock().unwrap();
+        let mut seen = HashSet::new();
+        let harnesses = self
+            .adapters
+            .iter()
+            .map(|adapter| adapter.info())
+            .filter(|info| seen.insert(info.id.clone()))
+            .collect();
         Snapshot {
-            harnesses: self.adapters.iter().map(|adapter| adapter.info()).collect(),
+            harnesses,
             sessions,
             stats: catalog.stats.clone(),
             keep_days,
             estimates,
             prices_at: self.prices.lock().unwrap().checked_at(),
         }
+    }
+
+    /// Adapter matching a pack's harness and original home, falling back to an
+    /// adapter with the same folder name, then the first adapter for that
+    /// harness (e.g. for backups from another machine).
+    pub(crate) fn adapter_for_pack(&self, harness: &str, home: &Path) -> Option<&Arc<dyn Adapter>> {
+        self.adapters
+            .iter()
+            .find(|adapter| adapter.info().id == harness && same_home(adapter.home(), home))
+            .or_else(|| {
+                let name = home.file_name()?;
+                self.adapters.iter().find(|adapter| {
+                    adapter.info().id == harness && adapter.home().file_name() == Some(name)
+                })
+            })
+            .or_else(|| {
+                self.adapters
+                    .iter()
+                    .find(|adapter| adapter.info().id == harness)
+            })
     }
 
     /// Prices for estimates, unless the user does not want any.
@@ -698,9 +725,9 @@ impl Library {
         let admit = |path: &PathBuf| {
             let (draft, pack) = self.vault.receive(path)?;
             let harness = &pack.manifest.harness;
-            let mut adapters = self.adapters.iter();
-            let adapter = adapters.find(|adapter| adapter.info().id == *harness);
-            let adapter = adapter.with_context(|| format!("unknown harness {harness}"))?;
+            let adapter = self
+                .adapter_for_pack(harness, &pack.manifest.home)
+                .with_context(|| format!("unknown harness {harness}"))?;
             self.unpack(&pack, &**adapter)?;
             self.vault.admit(draft, &pack)?;
             Ok(session_key(Shelf::Trash, harness, &pack.manifest.session))
@@ -912,4 +939,12 @@ fn backup_name(session: &Session, number: u32) -> String {
     };
     let name = pack_name(&session.harness, &session.id);
     format!("{title}{number} {name}").trim().to_owned()
+}
+
+/// Whether two home paths refer to the same directory.
+pub(crate) fn same_home(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }

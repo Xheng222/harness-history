@@ -148,6 +148,10 @@ fn place_files(pack: &Pack, adapter: &dyn Adapter, from: &Path, present: &[&Sour
         .map(PackedFile::relative)
         .collect();
     if !present.is_empty() {
+        ensure!(
+            present.iter().all(|source| source.path.starts_with(home)),
+            Refusal::Taken
+        );
         for file in session_files(adapter, present)? {
             let path = file.relative();
             let is_known = paths.contains(&path) && is_same(&from.join(&path), &home.join(&path))?;
