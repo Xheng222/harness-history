@@ -25,5 +25,7 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 zstd = { version = "0.13", features = ["zstdmt"] }
 
 [dev-dependencies]
+hh-antigravity.workspace = true
 hh-claude.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true

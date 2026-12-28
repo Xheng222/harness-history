@@ -1,15 +1,15 @@
 # Architecture
 
 ```text
-  ~/.claude      ~/.codex
-      │              │
- crates/claude  crates/codex      implement Adapter from crates/core
-      └──────┬───────┘
-      crates/library ── crates/render
-             │  commands, events, image:
-            app                   Tauri window
-             │
-             ui                   React page
+  ~/.claude      ~/.codex     ~/.gemini/antigravity*
+      │              │                  │
+ crates/claude  crates/codex   crates/antigravity    implement Adapter from crates/core
+      └──────────────┼──────────────────┘
+              crates/library ── crates/render
+                     │  commands, events, image:
+                    app                              Tauri window
+                     │
+                     ui                              React page
 ```
 
 Dependencies point to `crates/core` only: an adapter knows neither the library nor the other
@@ -29,7 +29,7 @@ Words used throughout the code:
 
 | Word | Meaning |
 | --- | --- |
-| Harness | Claude Code, Codex |
+| Harness | Claude Code, Codex, Antigravity |
 | Thread | One conversation in its own file, of the user or of a sub agent |
 | Session | A main thread with all sub agents below it. The unit that is listed and moved |
 | Base | A thread of another session that this one continues from, such as after a fork |
@@ -44,8 +44,8 @@ The page says *session* for threads of sub agents too.
 file and are read through the spans of the item when it is opened. This keeps a thread of hundreds
 of megabytes small in memory and quick to show.
 
-The formats of the harnesses are described in [claude-code.md](claude-code.md) and
-[codex.md](codex.md).
+The formats of the harnesses are described in [claude-code.md](claude-code.md),
+[codex.md](codex.md) and [antigravity.md](antigravity.md).
 
 ## Listing
 

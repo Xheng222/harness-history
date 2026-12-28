@@ -6,6 +6,7 @@ mod prices;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use hh_antigravity::Antigravity;
 use hh_claude::Claude;
 use hh_codex::Codex;
 use hh_core::Adapter;
@@ -92,7 +93,10 @@ fn main() {
 fn adapters() -> Vec<Arc<dyn Adapter>> {
     let claude = Claude::default_home().map(|home| Arc::new(Claude::new(home)) as Arc<dyn Adapter>);
     let codex = Codex::default_home().map(|home| Arc::new(Codex::new(home)) as Arc<dyn Adapter>);
-    claude.into_iter().chain(codex).collect()
+    let antigravity = Antigravity::default_homes()
+        .into_iter()
+        .map(|home| Arc::new(Antigravity::new(home)) as Arc<dyn Adapter>);
+    claude.into_iter().chain(codex).chain(antigravity).collect()
 }
 
 /// Everything but visibility: the page shows the window once it has painted.

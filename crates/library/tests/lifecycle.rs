@@ -1447,3 +1447,283 @@ fn a_subagent_that_starts_during_discard_keeps_the_session_in_place() {
     assert!(main_file.exists());
     assert!(agent_file.exists());
 }
+
+#[test]
+fn antigravity_lifecycle_round_trip_across_multiple_homes() {
+    use hh_antigravity::Antigravity;
+    use rusqlite::Connection;
+
+    let folder = tempfile::tempdir().unwrap();
+    let home_cli = folder.path().join("antigravity-cli");
+    let home_acp = folder.path().join("antigravity-acp");
+
+    let root = "11111111-1111-1111-1111-111111111111";
+    let child = "22222222-2222-2222-2222-222222222222";
+    let other = "33333333-3333-3333-3333-333333333333";
+
+    let write = |base: &Path, rel: &str, bytes: &[u8]| {
+        let p = base.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, bytes).unwrap();
+    };
+    let make_db = |base: &Path, id: &str| {
+        let p = base.join(format!("conversations/{id}.db"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let con = Connection::open(&p).unwrap();
+        con.execute_batch(
+            "CREATE TABLE trajectory_metadata_blob (idx INTEGER PRIMARY KEY, data BLOB);
+             CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, \
+             step_format INTEGER DEFAULT 0, metadata BLOB, step_payload BLOB);",
+        )
+        .unwrap();
+        let uri = b"file:///F:/demo/atlas";
+        let mut ws = vec![0x0a, uri.len() as u8];
+        ws.extend_from_slice(uri);
+        let mut blob = vec![0x0a, ws.len() as u8];
+        blob.extend_from_slice(&ws);
+        con.execute("INSERT INTO trajectory_metadata_blob VALUES (0, ?)", [blob])
+            .unwrap();
+    };
+
+    // Session + subagent + real SQLite DBs + annotation + uploaded PNG in
+    // `home_acp`.
+    let pixel = hh_core::blob::Blob::decode(
+        "image/png",
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    )
+    .unwrap()
+    .bytes;
+    make_db(&home_acp, root);
+    make_db(&home_acp, child);
+    write(
+        &home_acp,
+        &format!("annotations/{root}.pbtxt"),
+        b"title:\"Alpha session\"\n",
+    );
+    write(
+        &home_acp,
+        &format!("brain/{root}/.user_uploaded/shot.png"),
+        &pixel,
+    );
+    write(
+        &home_acp,
+        &format!("brain/{root}/.system_generated/subagents/{child}.json"),
+        serde_json::json!({"conversationId": child, "subagentDescriptor": {"role": "Worker"}})
+            .to_string()
+            .as_bytes(),
+    );
+    let root_log = format!(
+        "{}\n{}\n",
+        serde_json::json!({
+            "step_index": 0,
+            "type": "USER_INPUT",
+            "created_at": "2026-05-01T10:00:00Z",
+            "content": "Inspect antigravity pack needle",
+            "media": [{"uri": format!("file:///x/brain/{root}/.user_uploaded/shot.png"), "mime_type": "image/png"}]
+        }),
+        serde_json::json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-05-01T10:00:05Z",
+            "model": "gemini-4-neon-high",
+            "content": "Verified everything."
+        }),
+    );
+    write(
+        &home_acp,
+        &format!("brain/{root}/.system_generated/logs/transcript_full.jsonl"),
+        root_log.as_bytes(),
+    );
+    let child_log = format!(
+        "{}\n",
+        serde_json::json!({
+            "step_index": 0,
+            "type": "USER_INPUT",
+            "created_at": "2026-05-01T10:00:02Z",
+            "content": "Subagent check"
+        })
+    );
+    write(
+        &home_acp,
+        &format!("brain/{child}/.system_generated/logs/transcript_full.jsonl"),
+        child_log.as_bytes(),
+    );
+
+    // Real `conversation_summaries.db` with an active subagent whose
+    // `parent_conversation_id` is empty: `Library::discard(root)` must refuse!
+    let sum_path = home_acp.join("conversation_summaries.db");
+    let sum_con = Connection::open(&sum_path).unwrap();
+    sum_con
+        .execute_batch(
+            "CREATE TABLE conversation_summaries (
+                 conversation_id TEXT PRIMARY KEY,
+                 title TEXT,
+                 status TEXT,
+                 not_fully_idle INTEGER,
+                 parent_conversation_id TEXT,
+                 agent_name TEXT
+             );",
+        )
+        .unwrap();
+    sum_con
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1, 'Root', 'CASCADE_RUN_STATUS_IDLE', 0, \
+             '', '')",
+            [root],
+        )
+        .unwrap();
+    sum_con
+        .execute(
+            "INSERT INTO conversation_summaries VALUES (?1, 'Child', \
+             'CASCADE_RUN_STATUS_RUNNING', 1, '', 'Worker')",
+            [child],
+        )
+        .unwrap();
+    drop(sum_con);
+    write(
+        &home_acp,
+        "daemon/alive.json",
+        serde_json::json!({"pid": std::process::id()})
+            .to_string()
+            .as_bytes(),
+    );
+
+    // Second session in `home_cli`.
+    make_db(&home_cli, other);
+    write(
+        &home_cli,
+        &format!("brain/{other}/.system_generated/logs/transcript_full.jsonl"),
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "step_index": 0,
+                "type": "USER_INPUT",
+                "created_at": "2026-05-01T11:00:00Z",
+                "content": "CLI session"
+            })
+        )
+        .as_bytes(),
+    );
+
+    let library = Library::open(
+        vec![
+            Arc::new(Antigravity::new(home_cli.clone())),
+            Arc::new(Antigravity::new(home_acp.clone())),
+        ],
+        &folder.path().join("data"),
+        &folder.path().join("cache"),
+    );
+    library.refresh().unwrap();
+
+    let snap = library.snapshot();
+    assert_eq!(snap.harnesses.len(), 1);
+    assert_eq!(snap.harnesses[0].id, "antigravity");
+    assert_eq!(snap.sessions.len(), 2);
+
+    // While subagent is running (linked only via `subagents/*.json`), root cannot
+    // be trashed.
+    let active_key = format!("active:antigravity:{root}");
+    let trash_key = format!("trash:antigravity:{root}");
+    let refused = library
+        .discard(std::slice::from_ref(&active_key), |_| {})
+        .unwrap();
+    assert_eq!(refused[0].refusal, Some(Refusal::InUse));
+    assert!(home_acp.join(format!("conversations/{child}.db")).exists());
+
+    // Stop the daemon so the session becomes idle, then discard cleanly.
+    fs::remove_file(home_acp.join("daemon/alive.json")).unwrap();
+    let root_db_before = fs::read(home_acp.join(format!("conversations/{root}.db"))).unwrap();
+    assert_eq!(
+        library
+            .discard(std::slice::from_ref(&active_key), |_| {})
+            .unwrap()[0]
+            .error,
+        None
+    );
+    assert!(!home_acp.join(format!("conversations/{root}.db")).exists());
+    assert!(!home_acp.join(format!("conversations/{child}.db")).exists());
+    assert!(!home_acp.join(format!("brain/{root}")).exists());
+    assert!(!home_acp.join(format!("annotations/{root}.pbtxt")).exists());
+    assert!(home_acp.join("conversation_summaries.db").exists());
+
+    // Read thread, image, and search while in trash.
+    let hits = library
+        .search("needle", None, std::slice::from_ref(&trash_key))
+        .unwrap();
+    assert!(hits.iter().any(|h| h.key == trash_key));
+    let view = serde_json::to_value(library.thread(&trash_key, Some(root)).unwrap()).unwrap();
+    assert_eq!(view["head"]["cwd"].as_str(), Some("F:\\demo\\atlas"));
+    let img_src = view["items"][0]["images"][0]["src"].as_str().unwrap();
+    assert_eq!(library.image(img_src).unwrap().bytes, pixel);
+
+    // Restore back into `home_acp` (never `home_cli`), byte-exact SQLite DB.
+    assert_eq!(
+        library
+            .restore(std::slice::from_ref(&trash_key), |_| {})
+            .unwrap()[0]
+            .error,
+        None
+    );
+    assert_eq!(
+        fs::read(home_acp.join(format!("conversations/{root}.db"))).unwrap(),
+        root_db_before
+    );
+    assert!(home_acp.join(format!("conversations/{child}.db")).exists());
+    assert!(!home_cli.join(format!("conversations/{root}.db")).exists());
+
+    // Back up, import into a fresh library with both cli and acp homes; pack
+    // from `antigravity-acp` routes to `antigravity-acp` by folder name.
+    let backup_dir = folder.path().join("backups");
+    let backup = library
+        .back_up(std::slice::from_ref(&active_key), &backup_dir, |_| {})
+        .unwrap();
+    assert_eq!(backup[0].error, None);
+    let pack_file = fs::read_dir(&backup_dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+
+    let imported_cli = folder.path().join("other/antigravity-cli");
+    let imported_acp = folder.path().join("other/antigravity-acp");
+    fs::create_dir_all(&imported_cli).unwrap();
+    fs::create_dir_all(&imported_acp).unwrap();
+    let fresh = Library::open(
+        vec![
+            Arc::new(Antigravity::new(imported_cli.clone())),
+            Arc::new(Antigravity::new(imported_acp.clone())),
+        ],
+        &folder.path().join("data2"),
+        &folder.path().join("cache2"),
+    );
+    fresh.refresh().unwrap();
+    let imported = fresh.import(&[pack_file]).unwrap();
+    assert_eq!(imported[0].error, None);
+    assert!(
+        imported_acp
+            .join(format!("conversations/{root}.db"))
+            .exists()
+    );
+    assert!(
+        imported_acp
+            .join(format!("conversations/{child}.db"))
+            .exists()
+    );
+    assert!(
+        !imported_cli
+            .join(format!("conversations/{root}.db"))
+            .exists()
+    );
+
+    // Permanent delete from original home reports leftover because
+    // `conversation_summaries.db` exists.
+    assert_eq!(
+        library.discard(&[active_key], |_| {}).unwrap()[0].error,
+        None
+    );
+    let deleted = library.delete(&[trash_key], |_| {}).unwrap();
+    assert_eq!(deleted[0].error, None);
+    assert!(deleted[0].leftover);
+}

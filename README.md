@@ -1,7 +1,7 @@
 # Harness History
 
 A desktop app to read, search and manage the session history that AI coding harnesses keep on
-disk. It supports Claude Code and Codex.
+disk. It supports Claude Code, Codex and Antigravity.
 
 ## What it does
 
@@ -79,7 +79,8 @@ The edges between the panels can be dragged. A double click sets the usual width
 | `%LOCALAPPDATA%\dev.harness-history\index` | Search index and model prices, rebuilt when missing |
 
 Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or
-`~/.codex`. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.
+`~/.codex`, and Antigravity from `$ANTIGRAVITY_HOME` or its standard and T3 Code profile
+directories. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.
 
 A pack is a plain archive: `manifest.json`, then the files of the session below `home/` with
 their paths relative to the home directory of the harness. `tar -xf` opens it without
@@ -99,14 +100,15 @@ cargo test       # also writes the types in ui/src/bindings
 ## Structure
 
 ```text
-crates/core      model of a thread, and the Adapter trait
-crates/claude    adapter for Claude Code
-crates/codex     adapter for Codex
-crates/render    Markdown, code, terminal output and diffs to HTML
-crates/library   list, index, search, vault, and the views the page shows
-crates/probe     command line tool to check an adapter against a real home
-app              Tauri shell and its commands
-ui               React page
+crates/core         model of a thread, and the Adapter trait
+crates/claude       adapter for Claude Code
+crates/codex        adapter for Codex
+crates/antigravity  adapter for Antigravity
+crates/render       Markdown, code, terminal output and diffs to HTML
+crates/library      list, index, search, vault, and the views the page shows
+crates/probe        command line tool to check an adapter against a real home
+app                 Tauri shell and its commands
+ui                  React page
 ```
 
 An adapter tells which threads a harness has on disk, what they say, and which files belong to a
@@ -116,4 +118,5 @@ session. Everything else is written once on top of it, so a new harness is one c
   sessions are moved
 - [Maintenance](docs/maintenance.md): commands, trying things out safely, format changes, new
   harnesses, releases
-- Formats on disk: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md)
+- Formats on disk: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md),
+  [Antigravity](docs/antigravity.md)

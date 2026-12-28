@@ -1455,6 +1455,7 @@ name = "harness-history"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "hh-antigravity",
  "hh-claude",
  "hh-codex",
  "hh-core",
@@ -1590,12 +1591,14 @@ name = "hh-library"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "hh-antigravity",
  "hh-claude",
  "hh-core",
  "hh-render",
  "notify",
  "rayon",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "tar",
@@ -1612,6 +1615,7 @@ name = "hh-probe"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "hh-antigravity",
  "hh-claude",
  "hh-codex",
  "hh-core",

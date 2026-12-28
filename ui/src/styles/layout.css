@@ -180,6 +180,11 @@
   padding: 0 6px;
 }
 
+.sidebar > .segments.compact svg {
+  width: 15px;
+  height: 15px;
+}
+
 .projects-head {
   padding: 18px 19px 5px;
   color: var(--text-3);

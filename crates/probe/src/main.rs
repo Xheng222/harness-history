@@ -17,7 +17,7 @@ use hh_core::Summary;
 use rayon::prelude::*;
 
 const USAGE: &str = "\
-usage: hh-probe <claude|codex> [--home <dir>] <command>
+usage: hh-probe <claude|codex|antigravity> [--home <dir>] <command>
   list                    sessions with their sub agents
   show <thread>           items of a thread, one per line
   detail <thread> <item>  blocks behind an item
@@ -41,6 +41,10 @@ fn main() -> Result<()> {
         )),
         "codex" => Arc::new(hh_codex::Codex::new(
             home.or_else(hh_codex::Codex::default_home)
+                .context("no home")?,
+        )),
+        "antigravity" => Arc::new(hh_antigravity::Antigravity::new(
+            home.or_else(hh_antigravity::Antigravity::default_home)
                 .context("no home")?,
         )),
         _ => bail!(USAGE),

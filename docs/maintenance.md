@@ -30,6 +30,7 @@ tried out:
 ```sh
 export CLAUDE_CONFIG_DIR=/path/to/copy/claude
 export CODEX_HOME=/path/to/copy/codex
+export ANTIGRAVITY_HOME=/path/to/copy/antigravity
 export HARNESS_HISTORY_DATA=/path/to/data      # vault, state, index, prices
 target/quick/harness-history.exe
 ```
@@ -72,7 +73,8 @@ threads under "Could not be read" in the settings.
    repository.
 3. Change the adapter. Keep reading the old shape, since old sessions stay on disk.
 4. Raise `revision` in `HarnessInfo`, or indexed threads keep their old summary and text.
-5. Update [claude-code.md](claude-code.md) or [codex.md](codex.md) in the same commit.
+5. Update [claude-code.md](claude-code.md), [codex.md](codex.md) or
+   [antigravity.md](antigravity.md) in the same commit.
 
 New files of a session on disk belong into `footprint`. When one is missing there, deleting leaves it
 behind. When something shared is in there, deleting takes it away from other sessions.

@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+hh-antigravity.workspace = true
 hh-claude.workspace = true
 hh-codex.workspace = true
 hh-core.workspace = true

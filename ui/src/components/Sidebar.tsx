@@ -49,7 +49,10 @@ export function Sidebar() {
       </Glide>
 
       {harnesses.length > 1 && (
-        <Glide className="segments" active={harness ?? ""}>
+        <Glide
+          className={harnesses.length > 2 ? "segments compact" : "segments"}
+          active={harness ?? ""}
+        >
           <button
             type="button"
             aria-current={harness === null || undefined}
@@ -62,10 +65,12 @@ export function Sidebar() {
               key={id}
               type="button"
               aria-current={harness === id || undefined}
+              aria-label={harnesses.length > 2 ? name : undefined}
+              data-tip={harnesses.length > 2 ? name : undefined}
               onClick={() => filter({ harness: id })}
             >
               <HarnessMark harness={id} />
-              {name.replace(" Code", "")}
+              {harnesses.length <= 2 && name.replace(" Code", "")}
             </button>
           ))}
         </Glide>
