@@ -1367,3 +1367,83 @@ fn multiple_homes_of_one_harness_stay_separate() {
     assert!(outcomes.iter().all(|o| o.error.is_none()));
     assert_eq!(ASKED.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn a_subagent_that_starts_during_discard_keeps_the_session_in_place() {
+    struct FlipLive {
+        inner: Claude,
+        calls: AtomicU32,
+        child_id: String,
+    }
+
+    impl Adapter for FlipLive {
+        fn info(&self) -> HarnessInfo {
+            self.inner.info()
+        }
+        fn home(&self) -> &Path {
+            self.inner.home()
+        }
+        fn at(&self, home: &Path) -> Arc<dyn Adapter> {
+            self.inner.at(home)
+        }
+        fn watch_roots(&self) -> Vec<PathBuf> {
+            self.inner.watch_roots()
+        }
+        fn discover(&self) -> hh_core::Result<Vec<Source>> {
+            self.inner.discover()
+        }
+        fn live(&self) -> hh_core::Result<HashSet<String>> {
+            // Idle on the first check, then ONLY the child thread id is live on
+            // the second check (after Leaving::take moved the root's files).
+            let n = self.calls.fetch_add(1, Ordering::Relaxed);
+            if n == 0 {
+                Ok(HashSet::new())
+            } else {
+                Ok(HashSet::from([self.child_id.clone()]))
+            }
+        }
+        fn load(&self, source: &Source, options: LoadOptions) -> hh_core::Result<Transcript> {
+            self.inner.load(source, options)
+        }
+        fn detail(&self, source: &Source, item: &Item) -> hh_core::Result<Vec<Block>> {
+            self.inner.detail(source, item)
+        }
+        fn blob(&self, source: &Source, blob: &BlobRef) -> hh_core::Result<Blob> {
+            self.inner.blob(source, blob)
+        }
+        fn footprint(&self, sources: &[&Source]) -> hh_core::Result<Vec<PathBuf>> {
+            self.inner.footprint(sources)
+        }
+        fn resume_command(&self, session: &str) -> Option<String> {
+            self.inner.resume_command(session)
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().join("claude");
+    let main_file = home.join(format!("projects/F--demo/{SESSION}.jsonl"));
+    let agent_file = home.join(format!(
+        "projects/F--demo/{SESSION}/subagents/agent-child1.jsonl"
+    ));
+    fs::create_dir_all(agent_file.parent().unwrap()).unwrap();
+    fs::write(&main_file, main_thread()).unwrap();
+    fs::write(&agent_file, agent_thread()).unwrap();
+
+    let adapter = Arc::new(FlipLive {
+        inner: Claude::new(home.clone()),
+        calls: AtomicU32::new(0),
+        child_id: format!("{SESSION}/agent-child1"),
+    });
+    let library = Library::open(
+        vec![adapter],
+        &folder.path().join("data"),
+        &folder.path().join("cache"),
+    );
+    library.refresh().unwrap();
+
+    let key = format!("active:claude:{SESSION}");
+    let outcome = library.discard(std::slice::from_ref(&key), |_| {}).unwrap();
+    assert_eq!(outcome[0].refusal, Some(Refusal::InUse));
+    assert!(main_file.exists());
+    assert!(agent_file.exists());
+}

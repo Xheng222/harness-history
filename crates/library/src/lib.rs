@@ -711,8 +711,14 @@ impl Library {
             if let Some(pack) = &record.pack {
                 return pack.copy(&target);
             }
+            let sources: Vec<_> = threads.iter().map(|thread| &thread.source).collect();
             let scratch = self.scratch();
-            let (draft, _) = pack::write(adapter, &record.session, threads, folder, &scratch)?;
+            let (draft, _) =
+                pack::write(adapter, &record.session, threads.clone(), folder, &scratch)?;
+            ensure!(
+                pack::session_files(adapter, &sources)? == files,
+                Refusal::InUse
+            );
             draft.publish(&target)
         })
     }

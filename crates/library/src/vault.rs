@@ -169,11 +169,19 @@ impl Vault {
             transit::refuse_links(home, &path.join("inside"))?;
         }
 
-        ensure!(!adapter.live()?.contains(session), Refusal::InUse);
+        let thread_ids: Vec<String> = threads
+            .iter()
+            .map(|thread| thread.source.id.clone())
+            .collect();
+        let is_live = |live: &std::collections::HashSet<String>| {
+            live.contains(session) || thread_ids.iter().any(|id| live.contains(id))
+        };
+
+        ensure!(!is_live(&adapter.live()?), Refusal::InUse);
         let (draft, manifest) = pack::write(adapter, session, threads, &self.trash(), scratch)?;
         let leaving = Leaving::take(home, &place, &manifest.files)?;
         let stored = leaving.hold(&manifest.files).and_then(|_held| {
-            ensure!(!adapter.live()?.contains(session), Refusal::InUse);
+            ensure!(!is_live(&adapter.live()?), Refusal::InUse);
             draft.publish(&target)
         });
         if let Err(error) = stored {
