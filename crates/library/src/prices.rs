@@ -29,7 +29,7 @@ pub const PRICES_URL: &str =
     "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
 
 /// Raised when the same table is read in another way.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// A larger price or factor is a mistake in the table.
 const LARGEST: f64 = 1e6;
@@ -110,12 +110,23 @@ impl Prices {
         if let Some(Download { etag, bytes }) = download {
             let table: Map<String, Value> =
                 serde_json::from_slice(&bytes).context("read the table of prices")?;
-            updated.models = table
+            let mut models: HashMap<String, Vec<Tier>> = table
                 .iter()
                 // Prices of other providers for the same models.
                 .filter(|(name, _)| !name.contains('/'))
                 .filter_map(|(name, entry)| Some((name.clone(), tiers(entry.as_object()?)?)))
                 .collect();
+            // Newer Gemini models are listed only under Google's `gemini/` prefix.
+            for (name, entry) in &table {
+                if let Some(bare) = name.strip_prefix("gemini/")
+                    && !bare.contains('/')
+                    && !models.contains_key(bare)
+                    && let Some(parsed) = entry.as_object().and_then(tiers)
+                {
+                    models.insert(bare.to_owned(), parsed);
+                }
+            }
+            updated.models = models;
             ensure!(!updated.models.is_empty(), "the table has no prices");
             updated.etag = etag;
         }
@@ -289,7 +300,13 @@ mod tests {
             },
             "negative": { "input_cost_per_token": -1.0, "output_cost_per_token": 2.0 },
             "huge": { "input_cost_per_token": 1e300, "output_cost_per_token": 2.0 },
-            "elsewhere/other": { "input_cost_per_token": 1.0, "output_cost_per_token": 1.0 }
+            "elsewhere/other": { "input_cost_per_token": 1.0, "output_cost_per_token": 1.0 },
+            "gemini/gemini-4-neon": {
+                "input_cost_per_token": 3.0, "output_cost_per_token": 15.0,
+                "cache_read_input_token_cost": 0.15
+            },
+            "gemini/large": { "input_cost_per_token": 99.0, "output_cost_per_token": 99.0 },
+            "gemini/nested/model": { "input_cost_per_token": 1.0, "output_cost_per_token": 1.0 }
         })
     }
 
@@ -360,6 +377,12 @@ mod tests {
         assert_eq!(cost(&[&known]), Some((4.0, false)));
         assert_eq!(cost(&[&known, &unknown]), Some((4.0, true)));
         assert_eq!(cost(&[&unknown]), None);
+        // Google's `gemini/` prefix is accepted when no bare entry exists,
+        // while bare entries keep precedence and nested paths are ignored.
+        let neon = spent("gemini-4-neon", false, tokens(2, 1), 0);
+        assert_eq!(cost(&[&neon]), Some((21.0, false)));
+        let nested = spent("nested/model", false, tokens(1, 0), 0);
+        assert_eq!(cost(&[&nested]), None);
         // The normal price is the least that a fast request can cost.
         let fast = spent("broken", true, tokens(1, 0), 0);
         assert_eq!(cost(&[&fast]), Some((1.0, true)));
@@ -381,11 +404,11 @@ mod tests {
             );
         }
         let kept = Prices::open(folder.path());
-        assert_eq!(kept.models.len(), 4);
+        assert_eq!(kept.models.len(), 5);
         assert_eq!(kept.etag(), Some("one"));
         assert!(kept.is_fresh());
         let unchanged = kept.updated(None).unwrap();
-        assert_eq!(unchanged.models.len(), 4);
+        assert_eq!(unchanged.models.len(), 5);
         assert_eq!(unchanged.etag(), Some("one"));
     }
 }

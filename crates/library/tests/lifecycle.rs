@@ -1527,6 +1527,9 @@ fn antigravity_lifecycle_round_trip_across_multiple_homes() {
             "status": "DONE",
             "created_at": "2026-05-01T10:00:05Z",
             "model": "gemini-4-neon-high",
+            "input_tokens": 1_000,
+            "cache_read_tokens": 10_000,
+            "output_tokens": 200,
             "content": "Verified everything."
         }),
     );
@@ -1616,10 +1619,33 @@ fn antigravity_lifecycle_round_trip_across_multiple_homes() {
     );
     library.refresh().unwrap();
 
+    // Enable cost estimates with LiteLLM's `gemini/` prefix and verify an exact
+    // non-partial cost is computed for Antigravity sessions.
+    library.set_estimates(true).unwrap();
+    let table = serde_json::json!({
+        "gemini/gemini-4-neon": {
+            "input_cost_per_token": 3e-6,
+            "cache_read_input_token_cost": 1.5e-7,
+            "output_cost_per_token": 1.5e-5
+        }
+    });
+    library
+        .update_prices(Some(Download {
+            etag: Some("v2".into()),
+            bytes: serde_json::to_vec(&table).unwrap(),
+        }))
+        .unwrap();
     let snap = library.snapshot();
     assert_eq!(snap.harnesses.len(), 1);
     assert_eq!(snap.harnesses[0].id, "antigravity");
     assert_eq!(snap.sessions.len(), 2);
+    let root_session = snap.sessions.iter().find(|s| s.id == root).unwrap();
+    let cost = root_session
+        .cost
+        .expect("expected Antigravity cost estimate");
+    assert!(!cost.is_partial);
+    // 1000 * 3e-6 + 10000 * 1.5e-7 + 200 * 1.5e-5 = 0.003 + 0.0015 + 0.003 = 0.0075
+    assert!((cost.usd - 0.0075).abs() < 1e-12);
 
     // While subagent is running (linked only via `subagents/*.json`), root cannot
     // be trashed.
