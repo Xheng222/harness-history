@@ -403,9 +403,9 @@ impl Library {
             .find(|known| known.source.id == thread);
         let mut source = known.context("no such thread")?.source.clone();
         if record.pack.is_none() {
-            let metadata = fs::metadata(&source.path)?;
-            source.bytes = metadata.len();
-            source.modified = files::millis(metadata.modified()?);
+            let (bytes, modified) = record.adapter.stamp(&source)?;
+            source.bytes = bytes;
+            source.modified = modified;
         }
         let mut kept = self.opened.lock().unwrap();
         let same = |opened: &Arc<Opened>| opened.key == key && opened.source.id == thread;

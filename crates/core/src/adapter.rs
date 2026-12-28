@@ -13,6 +13,7 @@ use crate::blob::Blob;
 use crate::model::BlobRef;
 use crate::model::Block;
 use crate::model::Item;
+use crate::model::Millis;
 use crate::model::Source;
 use crate::model::Transcript;
 
@@ -83,6 +84,18 @@ pub trait Adapter: Send + Sync {
     /// Every thread on disk, main and sub agent. Runs on each refresh, so it is
     /// limited to directory walks, stats, and small side files or databases.
     fn discover(&self) -> Result<Vec<Source>>;
+
+    /// Current `(bytes, modified)` stamp of a thread on disk, used to decide
+    /// whether an opened thread needs to be read again. Defaults to the
+    /// metadata of `source.path`.
+    fn stamp(&self, source: &Source) -> Result<(u64, Millis)> {
+        let metadata = std::fs::metadata(&source.path)?;
+        let modified = metadata
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as Millis);
+        Ok((metadata.len(), modified))
+    }
 
     /// Sessions that are open in a running process of the harness. Asked again
     /// for every session that is about to leave the harness, so an adapter that
