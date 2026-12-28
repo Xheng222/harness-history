@@ -100,7 +100,7 @@ impl Adapter for Antigravity {
         HarnessInfo {
             id: "antigravity".into(),
             name: "Antigravity".into(),
-            revision: 1,
+            revision: 2,
         }
     }
 

@@ -141,6 +141,9 @@ One JSON object per line in `transcript_full.jsonl` and `transcript.jsonl`:
   `reasoning = 9`, `text_out = 10`) have non-overlapping input buckets and `output` includes
   `reasoning`. Requests appearing in both `steps.metadata` and `gen_metadata` are deduplicated by
   response id (`11`, `12`, `7`).
+- In `steps.metadata`, model submessage `24` can be absent; when it is, the model id comes from
+  usage field `1`, while top-level fields `8` and `12` hold a timestamp and a step UUID rather than
+  model names.
 - Steps written to JSONL before SQLite checkpoints them fall back to the JSONL token fields.
 - Model effort and routing suffixes (`-xhigh`, `-high`, `-medium`, `-low`, `-r`, etc.) are
   stripped into `Request::model` for price lookup while keeping the full variant name in

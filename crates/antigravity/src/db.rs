@@ -566,17 +566,19 @@ pub fn read_enrichment_from(db: &Connection) -> DbEnrichment {
                 } else {
                     String::new()
                 };
+                let mut from_fallback = false;
                 if model.is_empty() && model_id > 0 {
                     if let Some(Some(known)) = learned_models.get(&model_id) {
                         model = known.clone();
                     } else if let Some(fallback) = model_id_fallback(model_id) {
                         model = fallback.to_owned();
+                        from_fallback = true;
                     }
                 }
                 if raw_usage.usage == Usage::default() {
                     continue;
                 }
-                let quality = if is_concrete_model(&model) {
+                let quality = if !from_fallback && is_concrete_model(&model) {
                     2
                 } else if !model.is_empty() {
                     1
@@ -638,7 +640,6 @@ fn parse_usage_meta(blob: &[u8], is_step: bool) -> Option<RawMeta> {
     } else {
         None
     };
-    let model_fields = model_msg.as_deref().unwrap_or(&data);
     let primary_bytes = proto::bytes(&data, if is_step { 9 } else { 4 });
     let primary = primary_bytes.and_then(parse_usage_blob);
     let mut usages = Vec::new();
@@ -653,12 +654,24 @@ fn parse_usage_meta(blob: &[u8], is_step: bool) -> Option<RawMeta> {
             usages.push(ru);
         }
     }
-    let name_fields = if is_step { [12u32, 8] } else { [19, 21] };
-    let names: Vec<String> = name_fields
-        .into_iter()
-        .filter_map(|f| proto::text(model_fields, f))
-        .map(normalize_model_name)
-        .collect();
+    // For step metadata, model names and ids live only inside field 24;
+    // top-level fields 1, 8 and 12 are timestamps and a step UUID.
+    let model_fields = if is_step {
+        model_msg.as_deref()
+    } else {
+        Some(data.as_slice())
+    };
+    let names: Vec<String> = match model_fields {
+        Some(fields) => {
+            let name_fields = if is_step { [12u32, 8] } else { [19, 21] };
+            name_fields
+                .into_iter()
+                .filter_map(|f| proto::text(fields, f))
+                .map(normalize_model_name)
+                .collect()
+        }
+        None => Vec::new(),
+    };
     let model = names
         .iter()
         .find(|n| is_concrete_model(n))
@@ -669,7 +682,8 @@ fn parse_usage_meta(blob: &[u8], is_step: bool) -> Option<RawMeta> {
         })
         .cloned()
         .unwrap_or_default();
-    let model_id = proto::varint(model_fields, if is_step { 1 } else { 3 })
+    let model_id = model_fields
+        .and_then(|fields| proto::varint(fields, if is_step { 1 } else { 3 }))
         .filter(|&id| id > 0)
         .unwrap_or(primary_model_id);
     Some(RawMeta {
@@ -850,24 +864,27 @@ pub fn rate_model(model: &str) -> String {
     if model.is_empty() {
         return String::new();
     }
-    match model.as_str() {
-        "gemini-3-flash-a"
-        | "gemini-3-flash-b"
-        | "gemini-3-flash-agent"
-        | "gemini-3-flash-agent-a"
-        | "gemini-3-flash-agent-b" => return "gemini-3.5-flash".into(),
-        "gemini-3.7-flash-safety-le" => return "gemini-3.7-flash".into(),
-        "gemini-pro-orchestrator-neon" => return "gemini-4-neon".into(),
-        "gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro" => {
-            return "gemini-4-argon".into();
-        }
-        "gemini-pro-orchestrator" => return "gemini-4-carbon".into(),
-        _ => {}
-    }
     let mut base = model.as_str();
-    if base.starts_with("gemini-") && (base.ends_with("-b") || base.ends_with("-h")) {
-        base = &base[..base.len() - 2];
-    } else {
+    loop {
+        match base {
+            "gemini-3-flash-a"
+            | "gemini-3-flash-b"
+            | "gemini-3-flash-agent"
+            | "gemini-3-flash-agent-a"
+            | "gemini-3-flash-agent-b" => return "gemini-3.5-flash".into(),
+            "gemini-3.7-flash-safety-le" => return "gemini-3.7-flash".into(),
+            "gemini-pro-orchestrator-neon" => return "gemini-4-neon".into(),
+            "gemini-pro-orchestrator-argon" | "gemini-pro-orchestrator-g1-pro" => {
+                return "gemini-4-argon".into();
+            }
+            "gemini-pro-orchestrator" => return "gemini-4-carbon".into(),
+            _ => {}
+        }
+        if base.starts_with("gemini-") && (base.ends_with("-b") || base.ends_with("-h")) {
+            base = &base[..base.len() - 2];
+            continue;
+        }
+        let mut stripped_any = false;
         for suffix in [
             "-extra-low",
             "-xhigh",
@@ -886,12 +903,17 @@ pub fn rate_model(model: &str) -> String {
         ] {
             if let Some(stripped) = base.strip_suffix(suffix) {
                 base = stripped;
+                stripped_any = true;
                 break;
             }
+        }
+        if !stripped_any {
+            break;
         }
     }
     match base {
         "gemini-3-flash" => "gemini-3-flash-preview".into(),
+        "gemini-3.1-pro" => "gemini-3.1-pro-preview".into(),
         "gemini-neon" => "gemini-4-neon".into(),
         "gemini-carbon" => "gemini-4-carbon".into(),
         "gemini-hydrogen" => "gemini-4-hydrogen".into(),
@@ -1223,8 +1245,131 @@ mod tests {
             "claude-sonnet-4-5"
         );
         assert_eq!(rate_model("gemini-4-neon-xhigh"), "gemini-4-neon");
+        assert_eq!(rate_model("gemini-4-neon-xhigh-r"), "gemini-4-neon");
         assert_eq!(rate_model("gemini-4-neon-r"), "gemini-4-neon");
+        assert_eq!(rate_model("gemini-3-flash-agent"), "gemini-3.5-flash");
+        assert_eq!(rate_model("gemini-3-flash-agent-high"), "gemini-3.5-flash");
+        assert_eq!(rate_model("gemini-3-flash-b-high"), "gemini-3.5-flash");
+        assert_eq!(rate_model("gemini-pro-orchestrator"), "gemini-4-carbon");
+        assert_eq!(
+            rate_model("gemini-pro-orchestrator-high"),
+            "gemini-4-carbon"
+        );
         assert_eq!(rate_model("gemini-pro-orchestrator-neon"), "gemini-4-neon");
+        assert_eq!(
+            rate_model("gemini-pro-orchestrator-neon-xhigh"),
+            "gemini-4-neon"
+        );
         assert_eq!(rate_model("gemini-3-flash"), "gemini-3-flash-preview");
+        assert_eq!(rate_model("gemini-3.1-pro"), "gemini-3.1-pro-preview");
+    }
+
+    #[test]
+    fn step_metadata_without_model_message_ignores_top_level_uuid_field() {
+        let mut usage = Vec::new();
+        proto::encode_u64(1, 1535, &mut usage);
+        proto::encode_u64(2, 100, &mut usage);
+        proto::encode_bytes(11, b"resp-step-only", &mut usage);
+
+        let mut ts = Vec::new();
+        proto::encode_u64(1, 1_700_000_000, &mut ts);
+
+        let mut step_meta = Vec::new();
+        proto::encode_bytes(8, &ts, &mut step_meta);
+        proto::encode_bytes(9, &usage, &mut step_meta);
+        proto::encode_bytes(12, b"11111111-1111-4111-8111-111111111111", &mut step_meta);
+
+        let parsed = parse_usage_meta(&step_meta, true).unwrap();
+        assert_eq!(parsed.model, "");
+        assert_eq!(parsed.model_id, 1535);
+        assert_eq!(parsed.usages.len(), 1);
+        assert_eq!(parsed.usages[0].model_id, 1535);
+
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE gen_metadata (idx INTEGER, data BLOB);
+             CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_format INTEGER, metadata \
+             BLOB, step_payload BLOB);",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO steps (idx, step_type, step_format, metadata, step_payload) VALUES (0, \
+             ?, 0, ?, NULL)",
+            rusqlite::params![STEP_PLANNER_RESPONSE, step_meta],
+        )
+        .unwrap();
+
+        let enrichment = read_enrichment_from(&db);
+        assert_eq!(enrichment.requests.len(), 1);
+        assert_eq!(enrichment.requests[0].model, "gemini-4-neon");
+        assert_eq!(enrichment.requests[0].usage.input, 100);
+    }
+
+    #[test]
+    fn explicit_gen_model_beats_id_fallback_when_id_is_ambiguous() {
+        let encode_gen = |model_id: u64, model_name: &str, key: &[u8], input: u64| {
+            let mut usage = Vec::new();
+            proto::encode_u64(1, model_id, &mut usage);
+            proto::encode_u64(2, input, &mut usage);
+            proto::encode_bytes(11, key, &mut usage);
+            let mut inner = Vec::new();
+            proto::encode_u64(3, model_id, &mut inner);
+            proto::encode_bytes(4, &usage, &mut inner);
+            proto::encode_bytes(19, model_name.as_bytes(), &mut inner);
+            let mut root = Vec::new();
+            proto::encode_bytes(1, &inner, &mut root);
+            root
+        };
+        let encode_step_without_model = |model_id: u64, key: &[u8], input: u64| {
+            let mut usage = Vec::new();
+            proto::encode_u64(1, model_id, &mut usage);
+            proto::encode_u64(2, input, &mut usage);
+            proto::encode_bytes(11, key, &mut usage);
+            let mut meta = Vec::new();
+            proto::encode_bytes(9, &usage, &mut meta);
+            meta
+        };
+
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE gen_metadata (idx INTEGER, data BLOB);
+             CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_format INTEGER, metadata \
+             BLOB, step_payload BLOB);",
+        )
+        .unwrap();
+
+        // Both generations share id 1020 with different explicit model names,
+        // so `learned_models` stays ambiguous and steps fall back to the static
+        // table. Explicit `gen_metadata` names must still win over the fallback.
+        db.execute(
+            "INSERT INTO gen_metadata (idx, data) VALUES (0, ?), (1, ?)",
+            rusqlite::params![
+                encode_gen(1020, "gemini-3.6-flash", b"resp-a", 200),
+                encode_gen(1020, "gemini-3.5-flash", b"resp-b", 300),
+            ],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO steps (idx, step_type, step_format, metadata, step_payload) VALUES (0, \
+             ?, 0, ?, NULL), (1, ?, 0, ?, NULL)",
+            rusqlite::params![
+                STEP_PLANNER_RESPONSE,
+                encode_step_without_model(1020, b"resp-a", 200),
+                STEP_PLANNER_RESPONSE,
+                encode_step_without_model(1020, b"resp-b", 300),
+            ],
+        )
+        .unwrap();
+
+        let enrichment = read_enrichment_from(&db);
+        let models: Vec<(&str, u64)> = enrichment
+            .requests
+            .iter()
+            .map(|r| (r.model.as_str(), r.usage.input))
+            .collect();
+        assert_eq!(
+            models,
+            vec![("gemini-3.6-flash", 200), ("gemini-3.5-flash", 300)]
+        );
     }
 }

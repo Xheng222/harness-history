@@ -240,33 +240,36 @@ fn unquote_pbtxt(value: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn encode_varint(mut n: u64, out: &mut Vec<u8>) {
-        loop {
-            let mut byte = (n & 0x7f) as u8;
-            n >>= 7;
-            if n != 0 {
-                byte |= 0x80;
-            }
-            out.push(byte);
-            if n == 0 {
-                break;
-            }
+pub(crate) fn encode_varint(mut n: u64, out: &mut Vec<u8>) {
+    loop {
+        let mut byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if n == 0 {
+            break;
         }
     }
+}
 
-    fn encode_bytes(field: u32, payload: &[u8], out: &mut Vec<u8>) {
-        encode_varint((u64::from(field) << 3) | 2, out);
-        encode_varint(payload.len() as u64, out);
-        out.extend_from_slice(payload);
-    }
+#[cfg(test)]
+pub(crate) fn encode_bytes(field: u32, payload: &[u8], out: &mut Vec<u8>) {
+    encode_varint((u64::from(field) << 3) | 2, out);
+    encode_varint(payload.len() as u64, out);
+    out.extend_from_slice(payload);
+}
 
-    fn encode_u64(field: u32, value: u64, out: &mut Vec<u8>) {
-        encode_varint(u64::from(field) << 3, out);
-        encode_varint(value, out);
-    }
+#[cfg(test)]
+pub(crate) fn encode_u64(field: u32, value: u64, out: &mut Vec<u8>) {
+    encode_varint(u64::from(field) << 3, out);
+    encode_varint(value, out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[test]
     fn decodes_fields_timestamps_and_rejects_malformed() {
