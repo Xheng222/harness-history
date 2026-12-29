@@ -4,3 +4,10 @@ node_modules
 /ui/dist
 /app/gen
 /.work
+
+# Local settings and session backups
+.env
+.env.*
+!.env.example
+.harness-history/
+*.tar.zst
