@@ -1,122 +1,118 @@
 # Harness History
 
-A desktop app to read, search and manage the session history that AI coding harnesses keep on
-disk. It supports Claude Code, Codex and Antigravity.
+Read and search your **Claude Code, Codex, and Antigravity** sessions in one desktop app.
+Find a command you ran last week, see the diff it led to, or follow a subagent back to the
+conversation that started it.
 
-## What it does
+Harness History reads files on your computer. It works offline, requires no account, and has
+an English and Chinese interface.
 
-**Read**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png">
+  <img src="docs/images/session-light.png" alt="Sessions from three coding tools alongside a conversation with an expanded Rust diff">
+</picture>
 
-- Sessions of all harnesses in one list, by project, with the number of prompts, sub agents,
-  size and a mark for sessions that are open right now. The list follows the disk.
-- Prompts and answers are in the foreground. The work between them (commands, edits, reads,
-  thinking) is folded into one line and opens step by step, with diffs, highlighted code,
-  terminal colors and images.
-- Sub agents open as sessions of their own, and the way back stays visible. Compaction, model
-  changes, interruptions and rewound branches are shown where they happened.
-- A side panel lists facts, tokens, sub agents and changed files. An outline of all prompts
-  unfolds at the right edge.
-- On request it estimates what a session and each sub agent would cost by the current API prices. This
-  is not a bill: a subscription is paid in another way.
+## Build and run
 
-**Search**
+Install [Rust stable](https://rustup.rs/), [Bun](https://bun.sh/), and the
+[Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
+On Windows, install Microsoft C++ Build Tools with **Desktop development with C++** and WebView2.
 
-- Full text over titles, prompts, answers and tool input and output, in all sessions or in the
-  open one. All words have to occur in one message; `"quotes"` search for a phrase.
+From the repository root, build the app and installer.
 
-**Manage**, for one session or a selection
+```sh
+bun install --frozen-lockfile
+bun run build
+```
 
-| Action | Effect |
+The app opens your **real session history** by default, including in development.
+You can [try the sample history](docs/maintenance.md#try-the-sample-history) first.
+
+On Windows, run `target/release/harness-history.exe` or use the per-user installer in
+`target/release/bundle/nsis/`. For development with hot reload, run `bun run dev`.
+
+## Find a conversation
+
+Choose a project or coding tool in the sidebar, then press `Ctrl K` to search the current list.
+For example, `"cargo test" york` finds a title, message, or tool call containing both the phrase
+and the word. Select **Work** to search just the steps between messages. The index includes
+up to 64 KiB each of tool input and output.
+
+Open a match to jump to it. Commands, file reads, edits, and reasoning fold into one row
+between messages. Expand a row to see its steps, then open a step for the diff, terminal
+output, code, or images. **Details** shows changed files, subagents, related sessions, and
+token counts. When a resume command is available, you can copy it from the session menu.
+
+## Manage sessions
+
+| Action | What happens |
 | --- | --- |
-| Delete | Packs the session into one compressed file in the trash and removes it from the harness |
-| Restore | Puts every file back where it was, byte for byte |
-| Delete permanently | Removes a session from the trash, and lets the harness delete what its databases know about it |
-| Back up, import | Writes the same pack into any folder, and puts it into its harness, also on another computer |
-| Export | Writes the conversation as Markdown |
+| **Back up to folder** | Save one `.tar.zst` archive per session, including its subagents. The originals stay in place. |
+| **Import backup** | Restore archives to the corresponding tool, including on another computer. |
+| **Export Markdown** | Save a readable conversation with a list of tool calls. The export omits tool output. |
+| **Delete** | Move a session to **Trash**, where you can still read and search it. |
+| **Restore** | Put the original files back without overwriting existing files. |
+| **Delete permanently** | Remove the archive from **Trash**. Shared databases can retain records of the session. |
 
-The trash is also the place to keep old sessions out of the way: they take a fraction of the space
-there and can still be read and searched. Nothing in it is deleted, unless the settings tell after
-how many days.
+Before moving a session to Trash, the app unpacks the archive and checks it against the
+original files. It refuses to move sessions in use or files another active session needs.
+If a fork reads files from another session, backup and restore include that session too.
+The app finishes or reverses interrupted moves the next time it starts.
 
-A session leaves its harness only after its pack was read back and compared. Sessions that are
-in use, or that a fork still depends on, are refused; a fork is backed up and restored together
-with the session it continues. Restoring never overwrites a file. During a move the files wait
-in `.harness-history` inside the harness home, and a move that was interrupted is undone or
-finished at the next start.
+Trash keeps sessions indefinitely by default. Set **Keep trash for** in **Settings** to
+delete old archives automatically. When restoring older Claude Code files, the app updates
+their modification times to keep Claude Code from expiring them immediately.
 
-Claude Code deletes sessions by itself when they were not used for 30 days
-(`cleanupPeriodDays` in its settings). A session in the trash is safe from that. An old session
-that is restored counts as used on that day, so that it is not deleted right away.
+## Privacy and storage
 
-## Privacy
+The app only uses the network for cost estimates, which are off by default. When you enable
+**Estimate costs**, the app downloads
+[LiteLLM's public price table](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)
+from GitHub. The request contains no session data. Estimates use current API prices and can
+differ from your bill.
 
-Everything stays on the computer. There is no account and no server. The app uses the network only
-when cost estimates are turned on in the settings, which they are not at first: then it downloads a
-public [table of model prices](https://github.com/BerriAI/litellm) from GitHub, at most once a day
-unless asked for, and sends nothing about sessions.
+**Treat backups, exports, and the search index as private.** They can contain prompts, source
+code, local paths, and credentials from tool output. Backup archives use compression without
+encryption. Each archive contains `manifest.json` and the session files under `home/`.
+
+| Data | Default location on Windows |
+| --- | --- |
+| Trash archives | `%APPDATA%\dev.harness-history\vault\trash` |
+| Retention and cost settings | `%APPDATA%\dev.harness-history\state.json` |
+| Search index and model prices | `%LOCALAPPDATA%\dev.harness-history\index` |
+
+The app reads [Claude Code](docs/claude-code.md) from `~/.claude`, [Codex](docs/codex.md)
+from `~/.codex`, and [Antigravity](docs/antigravity.md#homes-and-files) from its local
+directories and T3 Code profiles. Override these locations with `CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`, and `ANTIGRAVITY_HOME`. Set `HARNESS_HISTORY_DATA` to relocate the trash,
+settings, and index together.
 
 ## Shortcuts
 
 | Keys | Action |
 | --- | --- |
-| `Ctrl K` | Search all sessions |
+| `Ctrl K` | Search the current list |
 | `Ctrl F` | Find in the open session |
-| `↑` `↓` | Previous or next session |
-| `Alt ↑` `Alt ↓` | Previous or next prompt |
-| `Alt ←` | Back from a sub agent |
-| `Delete` | Move to the trash |
-| `Ctrl A`, `Ctrl` click, `Shift` click | Select sessions. While some are selected, a click is enough |
-| `Ctrl B`, `Ctrl I` | Sidebar, details |
+| `↑` or `↓` | Previous or next session |
+| `Alt ↑` or `Alt ↓` | Previous or next prompt |
+| `Alt ←` | Return from a subagent |
+| `Delete` | Move to Trash |
+| `Ctrl A`, `Ctrl` + click, `Shift` + click | Select all, toggle one session, or select a range |
+| `Ctrl B` or `Ctrl I` | Toggle the sidebar or details panel |
 
-The edges between the panels can be dragged. A double click sets the usual width again.
+Drag the edge of a panel to resize it. Double-click the edge to reset its width.
 
-## Where things are
+## Contributing
 
-| Path on Windows | Content |
-| --- | --- |
-| `%APPDATA%\dev.harness-history\vault` | The trash, one `.tar.zst` per session |
-| `%APPDATA%\dev.harness-history\state.json` | Settings of the trash and of costs |
-| `%LOCALAPPDATA%\dev.harness-history\index` | Search index and model prices, rebuilt when missing |
+The [architecture guide](docs/architecture.md) explains how the Rust adapters, shared
+library, Tauri shell, and React UI fit together. The [maintenance guide](docs/maintenance.md)
+covers local checks, format changes, and adding a new coding tool.
 
-Claude Code is read from `$CLAUDE_CONFIG_DIR` or `~/.claude`, Codex from `$CODEX_HOME` or
-`~/.codex`, and Antigravity from `$ANTIGRAVITY_HOME` or its standard and T3 Code profile
-directories. `HARNESS_HISTORY_DATA` moves the data of the app itself into another folder.
+Use invented sessions in issues, tests, and screenshots. Include the app version, operating
+system, and coding tool version when reporting a bug. Follow the
+[security reporting guide](SECURITY.md) for vulnerabilities.
 
-A pack is a plain archive: `manifest.json`, then the files of the session below `home/` with
-their paths relative to the home directory of the harness. `tar -xf` opens it without
-this app.
+## License
 
-## Build
-
-Needs Rust, Bun and the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
-
-```sh
-bun install
-bun run dev      # with hot reload
-bun run build    # installer in target/release/bundle
-cargo test       # also writes the types in ui/src/bindings
-```
-
-## Structure
-
-```text
-crates/core         model of a thread, and the Adapter trait
-crates/claude       adapter for Claude Code
-crates/codex        adapter for Codex
-crates/antigravity  adapter for Antigravity
-crates/render       Markdown, code, terminal output and diffs to HTML
-crates/library      list, index, search, vault, and the views the page shows
-crates/probe        command line tool to check an adapter against a real home
-app                 Tauri shell and its commands
-ui                  React page
-```
-
-An adapter tells which threads a harness has on disk, what they say, and which files belong to a
-session. Everything else is written once on top of it, so a new harness is one crate.
-
-- [Architecture](docs/architecture.md): how the parts work together, and what must hold when
-  sessions are moved
-- [Maintenance](docs/maintenance.md): commands, trying things out safely, format changes, new
-  harnesses, releases
-- Formats on disk: [Claude Code](docs/claude-code.md), [Codex](docs/codex.md),
-  [Antigravity](docs/antigravity.md)
+The source code is available under the [MIT License](LICENSE). The Claude, Codex, and
+Antigravity marks identify the supported products and belong to their respective owners.

@@ -6,7 +6,7 @@ How the app works is described in [architecture.md](architecture.md).
 
 | Command | Purpose |
 | --- | --- |
-| `bun install` | Dependencies of the page and the Tauri command line |
+| `bun install --frozen-lockfile` | Install the UI dependencies and Tauri CLI from `bun.lock` |
 | `bun run dev` | App with hot reload of the page; Rust changes restart it |
 | `bun run build` | Release build and installer in `target/release/bundle` |
 | `cargo test --workspace` | All tests, and the types in `ui/src/bindings` |
@@ -16,16 +16,40 @@ How the app works is described in [architecture.md](architecture.md).
 
 Nightly Rust is used for formatting only. Everything is built with stable.
 
-Before a commit the tests, clippy, `cargo +nightly fmt --check` and the type check pass, and changes
-of `ui/src/bindings` are part of it.
+The [Windows workflow](../.github/workflows/check.yml) checks formatting, runs the tests and
+Clippy, and builds the UI. It compares a fresh set of TypeScript bindings with `ui/src/bindings`.
+To update the bindings, run `cargo test --workspace` and include the generated changes.
 
 `format_strings` can break a long string inside of an escape such as `\n`, which changes the string
 without an error. After formatting, look at the strings in the diff.
 
-## Trying it out
+## Try the sample history
 
-The app moves and deletes real history. Run it on copies whenever something other than reading is
-tried out:
+Close any running copy of Harness History first. A second launch brings the existing window
+to the front, even when you supply different data directories.
+
+After [building the app](../README.md#build-and-run), run this from the repository root in
+PowerShell 7.4 or later on Windows. It copies the invented Codex sessions to a temporary
+directory and sets all four paths for the new process only.
+
+```powershell
+$demo = [System.IO.Directory]::CreateTempSubdirectory().FullName
+Copy-Item -LiteralPath crates/codex/tests/fixtures/home -Destination "$demo/codex" -Recurse
+Start-Process -FilePath ./target/release/harness-history.exe -Environment @{
+    CLAUDE_CONFIG_DIR = "$demo/claude"
+    CODEX_HOME = "$demo/codex"
+    ANTIGRAVITY_HOME = "$demo/antigravity"
+    HARNESS_HISTORY_DATA = "$demo/data"
+}
+```
+
+You should see two sessions in **All sessions**. Search for `ETags`, move the matching session
+to **Trash**, and restore it. Close the app before removing the temporary directory.
+
+## Test on copies
+
+Set all four paths before testing a move, deletion, restore, or import. Any missing path
+falls back to the corresponding real directory.
 
 ```sh
 export CLAUDE_CONFIG_DIR=/path/to/copy/claude
@@ -37,9 +61,8 @@ target/quick/harness-history.exe
 
 - A copy of a Claude home needs `projects`, and for complete sessions `file-history`, `tasks` and
   `session-env`. Copy times with the files (`cp -p`), since they decide about retention.
-- `crates/codex/tests/fixtures/home` is a small invented Codex home.
-- Only one instance runs at a time. A second start brings the first one to the front. A build with
-  `TAURI_CONFIG='{"identifier":"dev.harness-history.test"}'` runs next to the installed app.
+- To run next to the installed app, build with
+  `TAURI_CONFIG='{"identifier":"dev.harness-history.test"}'`.
 
 A build that behaves like the release but is compiled in seconds, with the page inside:
 
@@ -145,8 +168,11 @@ Orders of magnitude for 900 MB of Claude Code history in 120 threads, on a deskt
    compare the files. Only the times of old files may differ, see `Adapter::retention`.
 4. Start it on real history and read, search and scroll.
 
-`app/icons/icon.svg` is the source of the app icon. `bun --bun tauri icon` makes the other files from
-it, and more sizes than the app needs. They are inputs of the build.
+`app/icons/icon.svg` is the source of the app icon. `bun --bun tauri icon` generates the other
+icons, including sizes the app does not use.
+
+Store build icons and README screenshots as ordinary Git files so a fresh clone contains the
+image bytes. If jj stores a new image in CDC, run `jj cdc remove <path>` before committing it.
 
 ## Problems and their causes
 
