@@ -14,10 +14,11 @@ How the app works is described in [architecture.md](architecture.md).
 | `cargo +nightly fmt` | Formatting. `rustfmt.toml` uses options that only nightly has |
 | `bun run check` in `ui` | Type check of the page |
 
-Nightly Rust is used for formatting only. Everything is built with stable.
+The [Windows workflow](../.github/workflows/check.yml) pins stable Rust for builds and Clippy
+and nightly Rust for formatting. To reproduce a formatting difference, install the version
+listed under `RUSTFMT_TOOLCHAIN` and run `cargo +<version> fmt --all -- --check`.
 
-The [Windows workflow](../.github/workflows/check.yml) checks formatting, runs the tests and
-Clippy, and builds the UI. It compares a fresh set of TypeScript bindings with `ui/src/bindings`.
+The workflow also runs the tests, checks the generated TypeScript bindings, and builds the UI.
 To update the bindings, run `cargo test --workspace` and include the generated changes.
 
 `format_strings` can break a long string inside of an escape such as `\n`, which changes the string
